@@ -9,6 +9,15 @@
             "port": 8000,
             "projectName": "java-remote-tomcat",
             "sourcePaths": ["${workspaceFolder}/webapp/src/main/java"]
+        },
+        {
+            "type": "java",
+            "name": "Attach to Batch",
+            "request": "attach",
+            "hostName": "localhost",
+            "port": 8001,
+            "projectName": "java-remote-tomcat-batch",
+            "sourcePaths": ["${workspaceFolder}/batch/src/main/java"]
         }
     ]
 }

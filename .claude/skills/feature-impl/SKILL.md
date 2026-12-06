@@ -1,9 +1,9 @@
 ---
 name: feature-impl
-description: Implement a feature described in the prompt in this Java webapp, write JUnit tests for it, prove the build compiles and the tests pass, smoke-test HTTP-visible changes on Tomcat, and report back.
-when_to_use: Use whenever the user wants new or changed behaviour in this codebase, described in their own words ("add a ?name= parameter to HelloServlet", "add a /health endpoint returning JSON", "add a filter that logs request timings", "validate the lang parameter"), including when they also want tests for it. Not for runtime debugging (use tomcat-debug) or pure refactors without new behaviour.
+description: Implement a feature described in the prompt in this Java project (Tomcat webapp or batch jobs), write JUnit tests for it, prove the build compiles and the tests pass, smoke-test HTTP-visible changes on Tomcat, live-debug batch job changes with the batch-debug skill, and report back.
+when_to_use: Use whenever the user wants new or changed behaviour in this codebase, described in their own words ("add a ?name= parameter to HelloServlet", "add a /health endpoint returning JSON", "add a filter that logs request timings", "let HelloJob greet several names"), including when they also want tests for it. Not for runtime debugging alone (use tomcat-debug or batch-debug) or pure refactors without new behaviour.
 argument-hint: "<feature description> [no smoke]"
-allowed-tools: Bash(.claude/skills/feature-impl/scripts/feature-impl.sh *), Read, Grep, Glob, Edit, Write
+allowed-tools: Bash(.claude/skills/feature-impl/scripts/feature-impl.sh *), Bash(.claude/skills/batch-debug/scripts/batch-debug.sh *), Skill(batch-debug), Read, Grep, Glob, Edit, Write, mcp__debugmcp__add_breakpoint, mcp__debugmcp__clear_all_breakpoints, mcp__debugmcp__start_debugging, mcp__debugmcp__stop_debugging, mcp__debugmcp__get_debug_status, mcp__debugmcp__continue_execution, mcp__debugmcp__step_over, mcp__debugmcp__step_into, mcp__debugmcp__step_out, mcp__debugmcp__evaluate_expression, mcp__debugmcp__get_variables_values, mcp__debugmcp__list_variable_names
 hooks:
   Stop:
     - hooks:
@@ -11,9 +11,9 @@ hooks:
           command: "\"$CLAUDE_PROJECT_DIR\"/.claude/skills/feature-impl/scripts/feature-impl.sh guard"
 ---
 
-Implement the feature described below in this Java webapp (Tomcat 11, Jakarta Servlet 6.1, Java 25,
-Maven wrapper) and prove it works: **read the feature → preflight → design → test first → implement → verify →
-smoke → report**. Work from the feature description below; where it is silent, choose sensible defaults
+Implement the feature described below in this Java project (Tomcat 11 webapp with Jakarta Servlet 6.1, and batch
+jobs; Java 25, Maven wrapper) and prove it works: **read the feature → preflight → design → test first → implement →
+verify → smoke (webapp) or live debug (batch) → report**. Work from the feature description below; where it is silent, choose sensible defaults
 and say which.
 
 Feature: $ARGUMENTS
@@ -32,7 +32,8 @@ If the feature description above is empty, report that the skill needs one
 - **Ambiguity**: if the prompt allows several readings, implement the narrowest one that satisfies its wording.
   If it is open-ended ("be creative"), choose one small, testable behaviour within what it describes. Never
   replace the requested feature with a different one.
-- **Smoke test**: when the feature is visible over HTTP, on unless the prompt says "no smoke".
+- **Runtime check**: on unless the prompt says "no smoke" (or "no debug"). HTTP-visible feature → smoke test on
+  Tomcat; batch job feature → live debug run with the batch-debug skill (step 6b).
 
 ## Ground rules
 - Every shell step goes through one script, by its full path from the project root (shell state doesn't
@@ -102,13 +103,29 @@ On a failure, read the printed surefire report; fix the code, not the assertion,
 **5. Verify.** Run `verify` (`clean package`: compiles everything, runs all tests, builds the WAR). It must
 print `VERIFY_OK`. A Stop hook runs the same check when you end your turn: if the build is red, it sends you back once.
 
-**6. Smoke (HTTP-visible features, unless "no smoke").** Run `smoke <path-after-context> [curl args]`, e.g.
+**6a. Smoke (HTTP-visible features, unless "no smoke").** Run `smoke <path-after-context> [curl args]`, e.g.
 `smoke 'world?lang=tr'`, `smoke api/items -X POST -d 'x=1'`, `smoke world -H 'Accept-Language: de'`. One call
 deploys, requests, prints status + body and stops Tomcat again. It prints `SMOKE_OK HTTP <code>` only for a
 2xx/3xx status; when an error status is the intended behaviour (e.g. a 400 for invalid input), pass it first:
 `smoke --expect 400 api/items -X POST -d 'qty=-1'`. Request each new behaviour once, plus one
 existing URL to show it still works. If Tomcat is unavailable (`ERROR: no Tomcat at ...`), report that and rely
 on the tests. Skip this step for features with no HTTP-visible effect and say so.
+
+**6b. Live debug (batch job features, unless "no smoke" / "no debug").** Unit tests call `run()` directly; this run
+proves the built jar does the same when the job is launched the real way (`BatchReplay <Job> [args]`), and shows the
+new code executing with real values. For each new behaviour (at most 3 runs), invoke the **batch-debug** skill with
+the Skill tool, `skill: "batch-debug"`, args: `<File.java:line> <Job> <job args...> -- <question>`:
+- **line**: the first executable line of the new or changed logic (the branch or computation the behaviour adds,
+  not `main()`), so a hit proves the new path ran.
+- **job args**: arguments that exercise that behaviour, the same inputs as its unit test where possible.
+- **question** (after `--`, so it is never passed to the job): the value that decides the behaviour and the expected result, e.g.
+  `HelloJob.java:31 HelloJob Ada Linus -- names.size() should be 2; expect "Hello, Ada and Linus!" and exit 0`.
+
+batch-debug builds, runs, inspects and cleans up by itself (its Stop hook kills a leftover JVM). Wait until its run is
+fully cleaned up (`STATE exited code=N`) before the next run or your report. Compare each run's output and
+`BATCH_EXIT` with the spec. A mismatch is a bug the unit tests missed: add a failing test for it, fix the code, re-run
+`verify`, then debug again. If the debugger can't attach (debugmcp unavailable), report that and rely on the tests.
+If the Skill tool can't find batch-debug, Read `.claude/skills/batch-debug/SKILL.md` and follow its procedure directly.
 
 ## Troubleshooting
 | Symptom | Fix |
@@ -125,5 +142,6 @@ on the tests. Skip this step for features with no HTTP-visible effect and say so
 2. **Changes**: files touched, one line each (what and why).
 3. **Tests**: test names, and the RED → GREEN evidence (the failing run, then `TEST_OK tests=N ...`).
 4. **Verify**: the `VERIFY_OK` line.
-5. **Smoke**: each request → HTTP status + the relevant body line (or why it was skipped).
+5. **Runtime check**: smoke: each request → HTTP status + the relevant body line; batch: each debug run →
+   `COMMAND` line, breakpoint hit (`File.java:line`), the decisive value, output and `BATCH_EXIT` (or why it was skipped).
 6. **Choices & caveats**: how you read ambiguous parts of the prompt, defaults you picked, anything left out.

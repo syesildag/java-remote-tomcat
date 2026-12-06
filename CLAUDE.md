@@ -8,7 +8,7 @@ A minimal multi-module Maven project, compiled to Java 25 bytecode (`maven.compi
 
 - `pom.xml` (root): parent/aggregator only (`packaging pom`): Java version, JUnit BOM, servlet-api version, plugin versions. No sources.
 - `webapp/`: the WAR deployed to **Apache Tomcat 11** (Jakarta EE 11 / Servlet 6.1). Every Tomcat that runs it, remote included, must run on JDK 25+ (Tomcat 11 itself only needs 17).
-- `batch/`: a jar of standalone jobs with `main()`, run with `java -cp batch/target/java-remote-tomcat-batch.jar com.example.batch.<Job>`. No servlet API: nothing provides it outside Tomcat. Keep `main()` a one-line `System.exit(run(args, System.out, System.err))` and test `run()` (see `HelloJob`/`HelloJobTest`); `System.exit` in tested code kills Surefire's forked JVM.
+- `batch/`: a jar of standalone jobs with `main()`, run with `java -cp batch/target/java-remote-tomcat-batch.jar com.example.batch.<Job>`. No servlet API: nothing provides it outside Tomcat. Keep `main()` a one-line `System.exit(run(args, System.out, System.err))` and test `run()` (see `HelloJob`/`HelloJobTest`); `System.exit` in tested code kills Surefire's forked JVM. `BatchReplay <Job> [args]` runs any job by reflection (its `run()`, else `main()`); the `/batch-debug` skill debugs jobs through it (JDWP on 8001, launch config "Attach to Batch"), so job and arguments never live in `launch.json`.
 
 The modules don't depend on each other. If both need the same code, extract a third jar module (e.g. `core/`) rather than having `batch` depend on the WAR.
 
