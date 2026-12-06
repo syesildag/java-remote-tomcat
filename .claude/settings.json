@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(.claude/skills/tomcat/scripts/tomcat.sh *)",
+      "Bash(.claude/skills/feature-impl/scripts/feature-impl.sh *)",
+      "mcp__debugmcp"
+    ]
+  }
+}

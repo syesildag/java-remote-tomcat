@@ -1,0 +1,149 @@
+package com.example;
+
+import jakarta.servlet.ServletContext;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.junit.jupiter.api.Test;
+
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.lang.reflect.Proxy;
+import java.util.HashMap;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class HelloServletTest {
+
+    // ---- servlet level ----------------------------------------------------------------------
+
+    @Test
+    void plainGetIsUnchanged() throws Exception {
+        FakeResponse resp = new FakeResponse();
+        new HelloServlet().doGet(request(Map.of()), resp.proxy());
+
+        String nl = System.lineSeparator();
+        assertEquals("<!DOCTYPE html>" + nl
+                + "<html><head><title>Hello</title></head><body>" + nl
+                + "<h1>Hello World!</h1>" + nl
+                + "<p>Served by Apache Tomcat/test</p>" + nl
+                + "</body></html>" + nl, resp.body());
+        assertEquals("text/html;charset=UTF-8", resp.contentType);
+        assertEquals("en", resp.headers.get("Content-Language"));
+    }
+
+    @Test
+    void langParameterTranslatesGreeting() throws Exception {
+        Map<String, String[]> cases = Map.of(
+                "tr", new String[]{"tr", "Merhaba Dünya!"},
+                "de", new String[]{"de", "Hallo Welt!"},
+                "fr", new String[]{"fr", "Bonjour le monde !"},
+                "es", new String[]{"es", "¡Hola Mundo!"},
+                "ja", new String[]{"ja", "こんにちは世界！"},
+                "TR", new String[]{"tr", "Merhaba Dünya!"},
+                "de-CH", new String[]{"de", "Hallo Welt!"});
+        for (var c : cases.entrySet()) {
+            FakeResponse resp = new FakeResponse();
+            new HelloServlet().doGet(request(Map.of("lang", c.getKey())), resp.proxy());
+
+            assertTrue(resp.body().contains("<h1>" + c.getValue()[1] + "</h1>"), c.getKey() + ": " + resp.body());
+            assertEquals(c.getValue()[0], resp.headers.get("Content-Language"), c.getKey());
+            assertEquals("text/html;charset=UTF-8", resp.contentType, c.getKey());
+        }
+    }
+
+    @Test
+    void unknownOrBlankLangFallsBackToEnglish() throws Exception {
+        for (String lang : new String[]{"xx", "", "   ", "en", "EN-us"}) {
+            FakeResponse resp = new FakeResponse();
+            new HelloServlet().doGet(request(Map.of("lang", lang)), resp.proxy());
+
+            assertTrue(resp.body().contains("<h1>Hello World!</h1>"), "'" + lang + "': " + resp.body());
+            assertEquals("en", resp.headers.get("Content-Language"), "'" + lang + "'");
+        }
+    }
+
+    // ---- pure part ------------------------------------------------------------------------
+
+    @Test
+    void languageNormalisesToSupportedCode() {
+        assertEquals("tr", HelloServlet.language("tr"));
+        assertEquals("tr", HelloServlet.language("TR"));
+        assertEquals("de", HelloServlet.language(" de-CH "));
+        assertEquals("es", HelloServlet.language("es_MX"));
+        assertEquals("ja", HelloServlet.language("Ja"));
+        assertEquals("fr", HelloServlet.language("fr"));
+    }
+
+    @Test
+    void languageDefaultsToEnglish() {
+        assertEquals("en", HelloServlet.language(null));
+        assertEquals("en", HelloServlet.language(""));
+        assertEquals("en", HelloServlet.language("  "));
+        assertEquals("en", HelloServlet.language("xx"));
+        assertEquals("en", HelloServlet.language("-"));
+        assertEquals("en", HelloServlet.language("<script>alert(1)</script>"));
+    }
+
+    @Test
+    void greetingPerLanguage() {
+        assertEquals("Hello World!", HelloServlet.greeting("en"));
+        assertEquals("Merhaba Dünya!", HelloServlet.greeting("tr"));
+        assertEquals("Hallo Welt!", HelloServlet.greeting("de"));
+        assertEquals("Bonjour le monde !", HelloServlet.greeting("fr"));
+        assertEquals("¡Hola Mundo!", HelloServlet.greeting("es"));
+        assertEquals("こんにちは世界！", HelloServlet.greeting("ja"));
+        assertEquals("Hello World!", HelloServlet.greeting("xx"));
+        assertEquals("Hello World!", HelloServlet.greeting(null));
+    }
+
+    @Test
+    void hostileLangParameterIsNeverEchoed() throws Exception {
+        FakeResponse resp = new FakeResponse();
+        new HelloServlet().doGet(request(Map.of("lang", "<script>alert(1)</script>")), resp.proxy());
+
+        assertFalse(resp.body().contains("<script>"), resp.body());
+        assertTrue(resp.body().contains("<h1>Hello World!</h1>"), resp.body());
+        assertEquals("en", resp.headers.get("Content-Language"));
+    }
+
+    // ---- Servlet API fakes (JDK proxies, no Mockito) ----------------------------------------
+
+    static HttpServletRequest request(Map<String, String> params) {
+        ServletContext ctx = (ServletContext) Proxy.newProxyInstance(ServletContext.class.getClassLoader(),
+                new Class<?>[]{ServletContext.class},
+                (p, m, a) -> m.getName().equals("getServerInfo") ? "Apache Tomcat/test" : null);
+        return (HttpServletRequest) Proxy.newProxyInstance(HttpServletRequest.class.getClassLoader(),
+                new Class<?>[]{HttpServletRequest.class}, (p, m, a) -> switch (m.getName()) {
+                    case "getParameter" -> params.get((String) a[0]);
+                    case "getServletContext" -> ctx;
+                    default -> m.getReturnType() == boolean.class ? false
+                            : m.getReturnType() == int.class ? 0 : null;
+                });
+    }
+
+    static final class FakeResponse {
+        final StringWriter buffer = new StringWriter();
+        final PrintWriter writer = new PrintWriter(buffer);
+        final Map<String, String> headers = new HashMap<>();
+        String contentType;
+
+        String body() {
+            writer.flush();
+            return buffer.toString();
+        }
+
+        HttpServletResponse proxy() {
+            return (HttpServletResponse) Proxy.newProxyInstance(HttpServletResponse.class.getClassLoader(),
+                    new Class<?>[]{HttpServletResponse.class}, (p, m, a) -> switch (m.getName()) {
+                        case "getWriter" -> writer;
+                        case "setContentType" -> { contentType = (String) a[0]; yield null; }
+                        case "setHeader" -> { headers.put((String) a[0], (String) a[1]); yield null; }
+                        default -> m.getReturnType() == boolean.class ? false
+                                : m.getReturnType() == int.class ? 0 : null;
+                    });
+        }
+    }
+}
