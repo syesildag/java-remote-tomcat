@@ -34,7 +34,7 @@
             "problemMatcher": {
                 "owner": "rspack",
                 "pattern": { "regexp": "^__no_problems_parsed__$" },
-                "background": { "activeBegins": true, "beginsPattern": "rspack serve", "endsPattern": "Rspack compiled" }
+                "background": { "activeOnStart": true, "beginsPattern": "rspack serve", "endsPattern": "Rspack compiled" }
             },
             "presentation": { "reveal": "always", "panel": "dedicated" }
         },
