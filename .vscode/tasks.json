@@ -1,0 +1,57 @@
+{
+    // Tasks behind the "Tomcat: Hot Swap Dev" launch config; all steps go through the tomcat skill's script,
+    // so they behave exactly like the Claude skills (same env file, same ports, same state markers).
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Tomcat: build + start (debug)",
+            "detail": "./mvnw clean package -pl webapp -am, redeploy, restart with JDWP on 8000, mark it kept",
+            "type": "shell",
+            "command": ".claude/skills/tomcat/scripts/tomcat.sh build && .claude/skills/tomcat/scripts/tomcat.sh up --debug && .claude/skills/tomcat/scripts/tomcat.sh keep",
+            "options": { "cwd": "${workspaceFolder}" },
+            "problemMatcher": [],
+            "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
+        },
+        {
+            "label": "Tomcat: restart (debug, no build)",
+            "detail": "Redeploy the last build and restart with JDWP: faster when only the JVM needs a restart",
+            "type": "shell",
+            "command": ".claude/skills/tomcat/scripts/tomcat.sh up --debug && .claude/skills/tomcat/scripts/tomcat.sh keep",
+            "options": { "cwd": "${workspaceFolder}" },
+            "problemMatcher": [],
+            "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
+        },
+        {
+            "label": "Frontend: dev server",
+            "detail": "npm run dev: rspack on :3000 with hot reload, proxying the rest to Tomcat; open http://localhost:3000/java-remote-tomcat/world",
+            "type": "shell",
+            // Uses the Node that Maven installed (same version as the build) when present, else the system one.
+            // Already running for this project: says so and exits instead of failing on the busy port.
+            "command": "pid=$(lsof -tiTCP:3000 -sTCP:LISTEN); if [ -n \"$pid\" ] && ps -o command= -p $pid | grep -q 'rspack serve'; then echo \"Rspack compiled: dev server already running (pid $pid)\"; else PATH=\"${workspaceFolder}/webapp/target/node:$PATH\" npm run dev; fi",
+            "options": { "cwd": "${workspaceFolder}/webapp/src/main/frontend" },
+            "isBackground": true,
+            // Lets VS Code tell when the server is ready (needed if another task or a launch config waits for it).
+            "problemMatcher": {
+                "owner": "rspack",
+                "pattern": { "regexp": "^__no_problems_parsed__$" },
+                "background": { "activeBegins": true, "beginsPattern": "rspack serve", "endsPattern": "Rspack compiled" }
+            },
+            "presentation": { "reveal": "always", "panel": "dedicated" }
+        },
+        {
+            "label": "Tomcat: stop",
+            "type": "shell",
+            "command": ".claude/skills/tomcat/scripts/tomcat.sh stop",
+            "options": { "cwd": "${workspaceFolder}" },
+            "problemMatcher": []
+        },
+        {
+            "label": "Dev: stop everything",
+            "detail": "Stop the rspack dev server on :3000 (only this project's) and Tomcat; detach the debugger first (Shift+F5)",
+            "type": "shell",
+            "command": "pid=$(lsof -tiTCP:3000 -sTCP:LISTEN); if [ -n \"$pid\" ] && ps -o command= -p $pid | grep -q \"${workspaceFolder}/webapp/src/main/frontend/.*rspack serve\"; then kill $pid && echo \"DEVSERVER_STOPPED pid=$pid\"; else echo 'no dev server of this project on :3000'; fi; .claude/skills/tomcat/scripts/tomcat.sh stop",
+            "options": { "cwd": "${workspaceFolder}" },
+            "problemMatcher": []
+        }
+    ]
+}

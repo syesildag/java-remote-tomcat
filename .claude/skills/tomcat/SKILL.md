@@ -49,6 +49,8 @@ For a plain synchronous check of a running server, `request` + `response` is the
 
 ## Hot swap (code changes without a restart)
 The script has no hot-swap command of its own; it starts Tomcat so that VS Code can swap code into the running JVM.
+The user's one-step route: F5 on the launch config **Tomcat: Hot Swap Dev** (its `preLaunchTask` in `.vscode/tasks.json`
+runs `build`, `up --debug`, `keep`, then VS Code attaches; `.vscode/settings.json` sets `hotCodeReplace` to `auto`).
 1. `build`, `up --debug`, then `keep`. `keep` stops tomcat-debug's Stop hook from shutting this
    server down when a turn ends.
 2. Tell the user: in VS Code, Run and Debug → **Attach to Tomcat** (`.vscode/launch.json`, port 8000 = `JPDA_PORT`).
@@ -71,6 +73,7 @@ a second, without a reload and keeping component state (React Fast Refresh). No 
 2. Start the dev server in the background (it runs until stopped):
    `cd webapp/src/main/frontend && npm run dev` (system Node 20.19+/22.12+; without one, prefix
    `PATH="$PWD/../../../target/node:$PATH"` to use the Node Maven installed). It listens on port 3000.
+   In VS Code the user can run the task **Frontend: dev server** instead; **Dev: stop everything** stops it and Tomcat.
 3. Open **http://localhost:3000/java-remote-tomcat/world**. The dev server serves `app/*` from memory and proxies every
    other `/java-remote-tomcat/` path to Tomcat (`TOMCAT_URL`, default `http://localhost:8080`), so the shell and the
    API are the real ones. Port 8080 keeps serving the deployed production bundle.

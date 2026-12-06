@@ -225,6 +225,9 @@ cmd_start() {
 
   local java_env=""   # remote Tomcat keeps its own JAVA_HOME (setenv.sh / login env)
   [[ -z "$TOMCAT_HOST" ]] && java_env="JAVA_HOME=\"$JAVA_HOME\" "
+  # USE_NOHUP: catalina.sh starts the JVM under nohup. Without it, Tomcat dies with the terminal that started it:
+  # a VS Code task's (or an ssh session's) closing pty sends SIGHUP, and the JVM's shutdown hook stops Tomcat.
+  java_env+="USE_NOHUP=true "
   if [[ -n "$debug" ]]; then
     info "starting Tomcat with JDWP on localhost:$JPDA_PORT"
     on_server "${java_env}JPDA_ADDRESS=localhost:$JPDA_PORT JPDA_SUSPEND=n \"$TC/bin/catalina.sh\" jpda start" >/dev/null

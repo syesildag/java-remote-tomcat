@@ -12,6 +12,16 @@
         },
         {
             "type": "java",
+            "name": "Tomcat: Hot Swap Dev",
+            "request": "attach",
+            "hostName": "localhost",
+            "port": 8000,
+            "projectName": "java-remote-tomcat",
+            "sourcePaths": ["${workspaceFolder}/webapp/src/main/java"],
+            "preLaunchTask": "Tomcat: build + start (debug)"
+        },
+        {
+            "type": "java",
             "name": "Attach to Batch",
             "request": "attach",
             "hostName": "localhost",
