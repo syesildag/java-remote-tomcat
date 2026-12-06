@@ -12,7 +12,12 @@
 #                             deploy to Tomcat, request /<ctx>/<path>, print status + body, stop Tomcat
 #                             (one call; Tomcat is always stopped again, even on failure). Fails unless
 #                             the status is 2xx/3xx, or exactly N with --expect   -> SMOKE_OK HTTP <code>
-#   guard                     Stop hook: block Claude's first stop while `verify` fails
+#   guard                     Stop hook: block Claude's first stop while `verify` fails, but only during a
+#                             feature-impl run (see "Run marker" below)
+#
+# Run marker: preflight, compile and test mark a feature-impl run as active; a successful verify ends it. The guard
+# acts only while a run is active (and the marker is under 6 hours old), so it never runs `clean package` in other
+# sessions: that would wipe target/classes under an attached debugger and break VS Code's hot code replace.
 #
 # Uses the tomcat skill's script (and .claude/tomcat.env) for build/deploy/start/stop, so all skills
 # target the same Tomcat.
@@ -37,6 +42,13 @@ info() { echo "==> $*"; }
 # (junit-bom, surefire, servlet-api) can sit in the parent or a module, so look at all of them.
 # grep the files directly: `cat ... | grep -q` fails under pipefail when grep exits early and cat gets SIGPIPE.
 in_poms() { grep -qs -- "$1" pom.xml */pom.xml; }
+
+# Outside $TMPDIR on purpose: the Stop hook and Claude's Bash calls can see different TMPDIRs.
+STATE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/feature-impl/$(basename "$PROJECT_DIR")-$(printf %s "$PROJECT_DIR" | cksum | cut -d' ' -f1)"
+RUN_MARKER="$STATE_DIR/run-active"
+run_start()  { mkdir -p "$STATE_DIR" && touch "$RUN_MARKER"; }
+run_end()    { rm -f "$RUN_MARKER"; }
+run_active() { [[ -n "$(find "$RUN_MARKER" -mmin -360 2>/dev/null)" ]]; }
 
 # Existing surefire report files of the root project and all modules (none -> nothing printed).
 reports() {
@@ -66,6 +78,7 @@ summary() {
 }
 
 cmd_preflight() {
+  run_start
   local missing=0
   [[ -n "$JAVA_HOME" ]] && "$JAVA_HOME/bin/java" -version 2>&1 | grep -q '"25' \
     || { echo "MISSING: JDK 25 (JAVA_HOME=$JAVA_HOME)"; missing=1; }
@@ -79,12 +92,14 @@ cmd_preflight() {
 }
 
 cmd_compile() {
+  run_start
   info "compiling main + test sources"
   ./mvnw -q test-compile || die "compilation failed (see errors above)"
   echo "COMPILE_OK"
 }
 
 cmd_test() {
+  run_start
   local sel=()
   [[ $# -gt 0 ]] && sel=("-Dtest=$1" "-Dsurefire.failIfNoSpecifiedTests=false")
   info "running tests ${1:-(all)}"
@@ -111,6 +126,7 @@ cmd_verify() {
   fi
   war="$(ls target/*.war */target/*.war 2>/dev/null | head -1 || true)"
   jars="$(ls */target/*.jar 2>/dev/null | tr '\n' ' ' || true)"
+  run_end   # the build is green: the feature-impl run is complete as far as the guard is concerned
   echo "VERIFY_OK ${war:-no-war} ${jars}$(summary)"
 }
 
@@ -149,6 +165,8 @@ cmd_guard() {
   local input; input="$(cat || true)"
   # Second stop attempt: never loop, let Claude report the failure.
   grep -Eq '"stop_hook_active"[[:space:]]*:[[:space:]]*true' <<<"$input" && exit 0
+  # Not inside a feature-impl run (none started, finished with VERIFY_OK, or abandoned > 6 h ago): do nothing.
+  run_active || exit 0
   local out
   if ! out="$(cmd_verify 2>&1)"; then
     # JSON strings may not contain raw control characters: surefire stack traces start with tabs.

@@ -102,6 +102,8 @@ On a failure, read the printed surefire report; fix the code, not the assertion,
 
 **5. Verify.** Run `verify` (`clean package`: compiles everything, runs all tests, builds the WAR). It must
 print `VERIFY_OK`. A Stop hook runs the same check when you end your turn: if the build is red, it sends you back once.
+It only acts during a feature-impl run: `preflight`/`compile`/`test` start one and a successful `verify` ends it, so
+later turns in the session (hand edits, an attached debugger doing hot swap) are left alone.
 
 **6a. Smoke (HTTP-visible features, unless "no smoke").** Run `smoke <path-after-context> [curl args]`, e.g.
 `smoke 'world?lang=tr'`, `smoke api/items -X POST -d 'x=1'`, `smoke world -H 'Accept-Language: de'`. One call
