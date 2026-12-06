@@ -73,8 +73,9 @@ Alternatively, upload `webapp/target/java-remote-tomcat.war` through the Manager
 ## URLs
 
 - `http://your-server:8080/java-remote-tomcat/`               — index page
-- `http://your-server:8080/java-remote-tomcat/world`          — Hello World servlet
-- `http://your-server:8080/java-remote-tomcat/world?lang=tr`  — greeting in en, tr, de, fr, es or ja
+- `http://your-server:8080/java-remote-tomcat/world`          — Hello World page (React + Material UI; language selector)
+- `http://your-server:8080/java-remote-tomcat/world?lang=tr`  — the same page, starting in en, tr, de, fr, es or ja
+- `http://your-server:8080/java-remote-tomcat/api/greeting?lang=tr` — the JSON the page loads
 
 `/java-remote-tomcat` is the context path (from the WAR file name, `<finalName>` in `webapp/pom.xml`);
 `/world` is the servlet mapping (`@WebServlet(urlPatterns = "/world")`).

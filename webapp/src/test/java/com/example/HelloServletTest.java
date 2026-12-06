@@ -20,18 +20,35 @@ class HelloServletTest {
     // ---- servlet level ----------------------------------------------------------------------
 
     @Test
-    void plainGetIsUnchanged() throws Exception {
+    void plainGetServesTheReactShellWithAServerRenderedFallback() throws Exception {
         FakeResponse resp = new FakeResponse();
         new HelloServlet().doGet(request(Map.of()), resp.proxy());
 
-        String nl = System.lineSeparator();
-        assertEquals("<!DOCTYPE html>" + nl
-                + "<html><head><title>Hello</title></head><body>" + nl
-                + "<h1>Hello World!</h1>" + nl
-                + "<p>Served by Apache Tomcat/test</p>" + nl
-                + "</body></html>" + nl, resp.body());
+        String body = resp.body();
+        assertTrue(body.startsWith("<!DOCTYPE html>"), body);
+        assertTrue(body.contains("<html lang=\"en\">"), body);
+        // React mounts on #root and replaces the fallback; without JavaScript the fallback is the page.
+        assertTrue(body.contains("<div id=\"root\" data-lang=\"en\"><h1>Hello World!</h1>"
+                + "<p>Served by Apache Tomcat/test</p></div>"), body);
+        // Relative to /<context>/world, so it resolves to /<context>/app/main.js under any context path.
+        assertTrue(body.contains("<script src=\"app/main.js\" defer></script>"), body);
         assertEquals("text/html;charset=UTF-8", resp.contentType);
         assertEquals("en", resp.headers.get("Content-Language"));
+    }
+
+    @Test
+    void shellHandsTheNormalisedLanguageToReact() throws Exception {
+        FakeResponse resp = new FakeResponse();
+        new HelloServlet().doGet(request(Map.of("lang", "de-CH")), resp.proxy());
+
+        assertTrue(resp.body().contains("<html lang=\"de\">"), resp.body());
+        assertTrue(resp.body().contains("<div id=\"root\" data-lang=\"de\">"), resp.body());
+    }
+
+    @Test
+    void serverInfoIsHtmlEscapedInTheFallback() {
+        String page = HelloServlet.page("en", "Tomcat <b>&</b>");
+        assertTrue(page.contains("<p>Served by Tomcat &lt;b&gt;&amp;&lt;/b&gt;</p>"), page);
     }
 
     @Test

@@ -1,0 +1,15 @@
+{
+  // Type checking only (npm run build runs `tsc --noEmit` first); rspack's builtin SWC loader does the transpiling.
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "preserve",
+    "jsx": "react-jsx",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "strict": true,
+    "noEmit": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true
+  },
+  "include": ["src"]
+}

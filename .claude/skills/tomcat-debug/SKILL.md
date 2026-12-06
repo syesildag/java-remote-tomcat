@@ -22,7 +22,10 @@ If the request names no file and line, say that a breakpoint location is needed 
 
 ## Inputs (from the request)
 - **Breakpoint** (required): file + line. Resolve it to an absolute path under `webapp/src/main/java`. Given only a
-  class or method name, find it with Grep and use the method's first executable line.
+  class or method name, find it with Grep and use the method's first executable line. Frontend code
+  (`webapp/src/main/frontend`, `.ts`/`.tsx`) runs in the browser, where JDWP can't stop: say so, suggest the browser's
+  devtools, and stop without starting anything. To see what the server does for a UI action, debug the servlet the
+  action calls (see "What the page requests" below).
 - **Request**: URL, method, headers, body. Default: GET on the URL that the script's `url` command derives.
 - **Questions**: what to find out at the breakpoint. Default: confirm the hit, report the position, list
   the locals in scope, and give a few relevant facts about the request.
@@ -55,8 +58,11 @@ If the request names no file and line, say that a breakpoint location is needed 
 The JVM only stops on executable statements. If the given line is a comment, blank, an import, an annotation
 or a lone brace, use the next statement and mention the move in the report.
 
-**1. Build.** Run `tomcat.sh build` (`./mvnw clean package -pl webapp -am`; exploded app in `webapp/target/<finalName>/`). On
-failure, report the compiler errors and stop. Nothing has started yet, so there's nothing to clean up.
+**1. Build.** Run `tomcat.sh build` (`./mvnw clean package -pl webapp -am`; exploded app in `webapp/target/<finalName>/`).
+It builds the Java classes and the React frontend (Maven's own Node runs `npm ci`, the TypeScript check and rspack
+into `app/main.js`). The first build downloads Node (then cached in `~/.m2`) and the npm packages, so it needs network
+access and takes longer. On failure, report the errors it prints and stop: Java compiler errors, or, after
+`==> frontend errors`, the TypeScript/rspack ones. Nothing has started yet, so there's nothing to clean up.
 
 **2. Deploy + start.** Run `tomcat.sh up --debug`: it stops a running Tomcat, rsyncs the exploded dir to
 `webapps/<finalName>/`, runs `catalina.sh jpda start` (JDWP `localhost:8000`) and waits for startup. Read any
@@ -69,6 +75,16 @@ SEVERE/Exception lines it prints: a failed deployment is often the real bug.
    should return `sessionActive: true`.
 
 **4. Trigger the request.**
+- **What the page requests.** `/world` is a React app, so one page view is several requests and only some of them
+  reach Java code:
+  | What happens in the browser | Request | Server code |
+  |---|---|---|
+  | page load | `GET world?lang=xx` | `HelloServlet`: HTML shell only (fallback greeting + `<script src="app/main.js">`) |
+  | the bundle loads | `GET app/main.js` | Tomcat's static file serving, no application code |
+  | first render, and every language switch | `GET api/greeting?lang=xx`, `Accept: application/json` | `GreetingApiServlet` |
+
+  Requesting `world` never reaches `GreetingApiServlet`, because only the browser's JavaScript calls the API. To debug what
+  a UI action does on the server, request that action's API URL directly, with the same headers.
 - URL: the request's URL if given, otherwise `tomcat.sh url <File.java>` (prints `http://localhost:8080/<finalName>/<first
   @WebServlet pattern>`). Exit code 2 means the file is not a servlet: find the `@WebServlet` whose code path
   calls into it and use that URL.
@@ -105,6 +121,8 @@ on a second stop it shuts Tomcat down itself.
 | Symptom | Fix |
 |---|---|
 | `up --debug`: `JDWP not listening on 8000` | Another process holds 8000 (`lsof -iTCP:8000 -sTCP:LISTEN`), or set `JPDA_PORT` in the env file and the launch.json `port` to match. |
+| `build` fails with `==> frontend errors` | TypeScript or rspack error in `webapp/src/main/frontend`: report it (you're an observer). No `node` under `webapp/target/node`: the Node download failed (offline?). |
+| Page shows the plain greeting without the Material UI card | `app/main.js` didn't load or threw: `tomcat.sh request <base>/app/main.js` then `response` (404 = stale or failed build: `build` + `up`). This is browser-side, not a breakpoint problem. |
 | `start_debugging` doesn't attach | Tomcat not up (`tomcat.sh status`), or the launch config's name or port doesn't match. |
 | Paused, but locals can't be evaluated | Classes compiled without `-g`; look for `<debug>false</debug>` in the pom. |
 | Never hits; request returned 404 | Wrong URL. Context = `<finalName>`, path = `@WebServlet urlPatterns`; trust those over README text. |

@@ -5,3 +5,6 @@ target/
 !.vscode/launch.json
 .DS_Store
 .claude/settings.local.json
+
+# Frontend dependencies (webapp/src/main/frontend); restored by npm ci during the Maven build
+node_modules/

@@ -5,6 +5,8 @@
 # Usage: tomcat.sh <command> [args]
 #   build                      ./mvnw clean package (WAR module + what it needs) -> exploded webapp in
 #                              <webapp module>/target/<finalName>/
+#                              Includes the React frontend (frontend-maven-plugin); if that fails, reruns
+#                              npm run build to print the TypeScript/rspack errors that -q hides.
 #   deploy                     rsync <webapp module>/target/<finalName>/ -> $TOMCAT_HOME/webapps/<finalName>/ (needs build)
 #   start [--debug]            catalina.sh start, wait until the context is deployed; --debug adds
 #                              JDWP on localhost:$JPDA_PORT (jpda start). Fails if Tomcat is already up.
@@ -126,9 +128,30 @@ cmd_build() {
   local sel=()
   [[ "$WEBAPP_DIR" != . ]] && sel=(-pl "$WEBAPP_DIR" -am)
   # ${sel[@]+...}: bash 3.2 (macOS /bin/bash) treats an empty array as unbound under set -u.
-  ./mvnw -q clean package ${sel[@]+"${sel[@]}"} || die "maven build failed"
+  local log; log="$(mktemp)"
+  if ! ./mvnw -q clean package ${sel[@]+"${sel[@]}"} >"$log" 2>&1; then
+    cat "$log"
+    # -q hides the frontend's own output: Maven only says "'npm run build' failed". Rerun it to show the
+    # TypeScript / rspack errors themselves.
+    grep -q "frontend-maven-plugin" "$log" && frontend_errors
+    rm -f "$log"
+    die "maven build failed"
+  fi
+  rm -f "$log"
   [[ -d "$OUT/WEB-INF" ]] || die "exploded webapp $OUT/ not produced"
   echo "BUILD_OK $OUT"
+}
+
+# The webapp's React frontend (built by frontend-maven-plugin with its own Node in <webapp>/target/node).
+frontend_errors() {
+  local fe="$WEBAPP_DIR/src/main/frontend" node_dir="$PROJECT_DIR/$WEBAPP_DIR/target/node"
+  [[ -f "$fe/package.json" ]] || return 0
+  if [[ -x "$node_dir/node" ]]; then
+    echo "==> frontend errors (npm run build in $fe):"
+    (cd "$fe" && PATH="$node_dir:$PATH" npm run build 2>&1 | grep -v '^$' | tail -40) || true
+  else
+    echo "==> frontend: Node was not installed into $node_dir (download failed? offline?); see the Maven errors above"
+  fi
 }
 
 cmd_deploy() {

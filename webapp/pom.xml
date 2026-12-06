@@ -31,9 +31,56 @@
         <!-- Produces webapp/target/java-remote-tomcat.war, served by Tomcat at /java-remote-tomcat -->
         <finalName>java-remote-tomcat</finalName>
         <plugins>
+            <!-- React + TypeScript + Material UI page (src/main/frontend), bundled by rspack into
+                 target/frontend/app/main.js. Runs in prepare-package, so `mvn test` stays fast and every
+                 `package` (the WAR, the tomcat skill's build) gets a fresh bundle. Node.js is downloaded once
+                 (cached in ~/.m2) and installed into target/node. -->
+            <plugin>
+                <groupId>com.github.eirslett</groupId>
+                <artifactId>frontend-maven-plugin</artifactId>
+                <configuration>
+                    <workingDirectory>src/main/frontend</workingDirectory>
+                    <installDirectory>${project.build.directory}</installDirectory>
+                </configuration>
+                <executions>
+                    <execution>
+                        <id>install-node-and-npm</id>
+                        <goals><goal>install-node-and-npm</goal></goals>
+                        <phase>prepare-package</phase>
+                        <configuration>
+                            <nodeVersion>v26.14.0</nodeVersion>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>npm-ci</id>
+                        <goals><goal>npm</goal></goals>
+                        <phase>prepare-package</phase>
+                        <configuration>
+                            <arguments>ci --no-audit --no-fund</arguments>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <!-- the package.json "build" script: TypeScript type check, then rspack build -->
+                        <id>npm-run-build</id>
+                        <goals><goal>npm</goal></goals>
+                        <phase>prepare-package</phase>
+                        <configuration>
+                            <arguments>run build</arguments>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-war-plugin</artifactId>
+                <configuration>
+                    <!-- The bundle lands at the WAR root as app/main.js, next to index.html. -->
+                    <webResources>
+                        <resource>
+                            <directory>${project.build.directory}/frontend</directory>
+                        </resource>
+                    </webResources>
+                </configuration>
             </plugin>
         </plugins>
     </build>
