@@ -7,7 +7,7 @@
 #   preflight                 check JDK 25 + pom test setup (junit-jupiter, surefire); prints MISSING: lines
 #   compile                   compile main + test sources                -> COMPILE_OK
 #   test [Class[#method]]     run all tests or a selection               -> TEST_OK <summary>
-#   verify                    clean package incl. all tests (the WAR)    -> VERIFY_OK <war>
+#   verify                    clean package of all modules incl. tests   -> VERIFY_OK <war> <jars...>
 #   smoke [--expect N] <path> [curl args]
 #                             deploy to Tomcat, request /<ctx>/<path>, print status + body, stop Tomcat
 #                             (one call; Tomcat is always stopped again, even on failure). Fails unless
@@ -33,31 +33,47 @@ info() { echo "==> $*"; }
 
 [[ -f pom.xml ]] || die "run from the Maven project root (no pom.xml in $PROJECT_DIR)"
 
+# Multi-module (root pom = parent): every module writes its own target/surefire-reports, and settings
+# (junit-bom, surefire, servlet-api) can sit in the parent or a module, so look at all of them.
+# grep the files directly: `cat ... | grep -q` fails under pipefail when grep exits early and cat gets SIGPIPE.
+in_poms() { grep -qs -- "$1" pom.xml */pom.xml; }
+
+# Existing surefire report files of the root project and all modules (none -> nothing printed).
+reports() {
+  local f
+  for f in target/surefire-reports/*.txt */target/surefire-reports/*.txt; do
+    [[ -f "$f" ]] && echo "$f"
+  done
+  return 0
+}
+
 # Print the failing tests from the surefire reports: test name + first line of the failure message.
 failures() {
   local f
-  for f in target/surefire-reports/*.txt; do
-    [[ -f "$f" ]] || continue
+  for f in $(reports); do
     grep -qE 'FAILURE|ERROR' "$f" && sed -n '1,40p' "$f"
   done
 }
 
 summary() {
   # "Tests run: N, Failures: F, Errors: E, Skipped: S" summed over all report files.
+  # Explicit file list: BSD awk aborts on a missing file, so an unmatched glob must never reach it.
+  local files; files="$(reports)"
+  [[ -n "$files" ]] || { echo "tests=0"; return 0; }
+  # shellcheck disable=SC2086  # report paths contain no spaces (module dirs + class names)
   awk -F'[:,]' '/^Tests run:/ {r+=$2; f+=$4; e+=$6; s+=$8}
-    END {printf "tests=%d failures=%d errors=%d skipped=%d\n", r, f, e, s}' \
-    target/surefire-reports/*.txt 2>/dev/null || echo "tests=0"
+    END {printf "tests=%d failures=%d errors=%d skipped=%d\n", r, f, e, s}' $files
 }
 
 cmd_preflight() {
   local missing=0
   [[ -n "$JAVA_HOME" ]] && "$JAVA_HOME/bin/java" -version 2>&1 | grep -q '"25' \
     || { echo "MISSING: JDK 25 (JAVA_HOME=$JAVA_HOME)"; missing=1; }
-  grep -q '<artifactId>junit-jupiter</artifactId>' pom.xml \
+  in_poms '<artifactId>junit-jupiter</artifactId>' \
     || { echo "MISSING: org.junit.jupiter:junit-jupiter (test scope; use the junit-bom 6.1.3 in dependencyManagement)"; missing=1; }
-  grep -q '<artifactId>maven-surefire-plugin</artifactId>' pom.xml \
+  in_poms '<artifactId>maven-surefire-plugin</artifactId>' \
     || { echo "MISSING: org.apache.maven.plugins:maven-surefire-plugin 3.6.1 in <build><plugins>"; missing=1; }
-  grep -q 'jakarta.servlet-api' pom.xml || { echo "MISSING: jakarta.servlet-api (provided)"; missing=1; }
+  in_poms 'jakarta.servlet-api' || { echo "MISSING: jakarta.servlet-api (provided)"; missing=1; }
   [[ $missing -eq 0 ]] && echo "PREFLIGHT_OK"
   return 0
 }
@@ -73,7 +89,7 @@ cmd_test() {
   [[ $# -gt 0 ]] && sel=("-Dtest=$1" "-Dsurefire.failIfNoSpecifiedTests=false")
   info "running tests ${1:-(all)}"
   # Reports from earlier runs would be summed in and shown as current failures.
-  rm -rf target/surefire-reports
+  rm -rf target/surefire-reports */target/surefire-reports
   # ${sel[@]+...}: bash 3.2 (macOS /bin/bash) treats an empty array as unbound under set -u.
   if ./mvnw -q test ${sel[@]+"${sel[@]}"} >/dev/null 2>&1; then
     echo "TEST_OK $(summary)"
@@ -85,16 +101,17 @@ cmd_test() {
 }
 
 cmd_verify() {
-  local ctx
-  info "clean package (compile + all tests + WAR)"
+  local war jars
+  info "clean package (compile + all tests + WAR + jars)"
   if ! ./mvnw -q clean package >/dev/null 2>&1; then
     # Rerun compile to surface compiler errors, or list failing tests.
     ./mvnw -q test-compile 2>&1 | grep -E 'ERROR|error:' | head -20 || true
     failures
     die "verify failed"
   fi
-  ctx="$(sed -n 's:.*<finalName>\(.*\)</finalName>.*:\1:p' pom.xml | head -1)"
-  echo "VERIFY_OK target/${ctx}.war $(summary)"
+  war="$(ls target/*.war */target/*.war 2>/dev/null | head -1 || true)"
+  jars="$(ls */target/*.jar 2>/dev/null | tr '\n' ' ' || true)"
+  echo "VERIFY_OK ${war:-no-war} ${jars}$(summary)"
 }
 
 cmd_smoke() {

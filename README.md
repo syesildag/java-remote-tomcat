@@ -1,6 +1,13 @@
 # java-remote-tomcat
 
-Minimal Maven WAR project for **Apache Tomcat 11** (Servlet 6.1 / `jakarta.servlet`, Java 25).
+Minimal multi-module Maven project (Java 25):
+
+| Module | Packaging | What it is |
+|---|---|---|
+| [`webapp/`](webapp) | WAR | Servlets for **Apache Tomcat 11** (Servlet 6.1 / `jakarta.servlet`) |
+| [`batch/`](batch) | jar | Standalone jobs with `main()`, run with plain `java` (no servlet API) |
+
+The root `pom.xml` is only the parent: shared Java version, JUnit BOM and plugin versions.
 
 ## Prerequisites
 
@@ -17,15 +24,31 @@ echo 'export JAVA_HOME=$(/usr/libexec/java_home -v 25)' >> ~/.zshrc   # then ope
 ## Build
 
 ```sh
-./mvnw clean package     # -> target/java-remote-tomcat.war   (Windows: mvnw.cmd clean package)
+./mvnw clean package                 # both modules + all tests   (Windows: mvnw.cmd clean package)
+                                     #   -> webapp/target/java-remote-tomcat.war
+                                     #   -> batch/target/java-remote-tomcat-batch.jar
+./mvnw clean package -pl webapp -am  # only the WAR
+./mvnw test -pl batch                # only the batch tests
 ```
+
+## Batch jobs
+
+Each job is a class with `main()` in `batch/src/main/java/com/example/batch/`:
+
+```sh
+java -cp batch/target/java-remote-tomcat-batch.jar com.example.batch.HelloJob Serkan   # exit code 0
+```
+
+`main()` only wires `System.out`/`System.err` and calls `System.exit(run(...))`; the logic lives in a
+`static int run(String[] args, PrintStream out, PrintStream err)` that the JUnit tests call directly (see
+`HelloJobTest`). Never call `System.exit` from code a test reaches: it kills Surefire's forked JVM.
 
 ## Local testing
 
 A local Tomcat 11 lives in `~/tomcat` (official tarball, runs on `JAVA_HOME`):
 
 ```sh
-cp target/java-remote-tomcat.war ~/tomcat/webapps/
+cp webapp/target/java-remote-tomcat.war ~/tomcat/webapps/
 ~/tomcat/bin/startup.sh                  # http://localhost:8080/java-remote-tomcat/world
 tail -f ~/tomcat/logs/catalina.out       # deploy errors show up here
 ~/tomcat/bin/shutdown.sh
@@ -42,10 +65,10 @@ Copy the WAR into the remote Tomcat's `webapps/` directory. With `autoDeploy="tr
 (the default) Tomcat unpacks and starts it automatically:
 
 ```sh
-scp target/java-remote-tomcat.war user@your-server:/opt/tomcat/webapps/
+scp webapp/target/java-remote-tomcat.war user@your-server:/opt/tomcat/webapps/
 ```
 
-Alternatively, upload `target/java-remote-tomcat.war` through the Manager web UI (`/manager/html`).
+Alternatively, upload `webapp/target/java-remote-tomcat.war` through the Manager web UI (`/manager/html`).
 
 ## URLs
 
@@ -53,5 +76,5 @@ Alternatively, upload `target/java-remote-tomcat.war` through the Manager web UI
 - `http://your-server:8080/java-remote-tomcat/world`          — Hello World servlet
 - `http://your-server:8080/java-remote-tomcat/world?lang=tr`  — greeting in en, tr, de, fr, es or ja
 
-`/java-remote-tomcat` is the context path (from the WAR file name, `<finalName>` in `pom.xml`);
+`/java-remote-tomcat` is the context path (from the WAR file name, `<finalName>` in `webapp/pom.xml`);
 `/world` is the servlet mapping (`@WebServlet(urlPatterns = "/world")`).

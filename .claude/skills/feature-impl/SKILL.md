@@ -43,10 +43,16 @@ If the feature description above is empty, report that the skill needs one
 - Existing behaviour, URLs and tests keep working unless the prompt changes them. A URL is
   `/<finalName>/<@WebServlet urlPatterns>`; new servlets/filters register by annotation (there is no web.xml).
 - Output that ends up in HTML escapes any user-controlled input (parameters, headers, body).
-- Change only what the feature needs: production classes, their tests, and `pom.xml` for test dependencies.
+- Pick the module by what the feature is: HTTP-visible (servlet, filter, listener, static page) → `webapp/`;
+  a standalone job run with `java` → `batch/` (no servlet API there). Paths below are inside that module.
+  A batch job's `main()` is only `System.exit(run(args, System.out, System.err))`; tests call `run()`
+  (template: `batch/.../HelloJob.java`), never `main()`: `System.exit` kills the test JVM.
+- Change only what the feature needs: production classes, their tests, and the module's `pom.xml` for test
+  dependencies (versions belong in the root parent `pom.xml`).
 
 ## Procedure
-**1. Preflight.** Run `preflight`. For each `MISSING:` line about the pom, add it:
+**1. Preflight.** Run `preflight` (it checks the root and module poms). For each `MISSING:` line, add it (BOM and
+plugin to the root `pom.xml`, the dependency to the module's):
 ```xml
 <dependencyManagement><dependencies><dependency>
   <groupId>org.junit</groupId><artifactId>junit-bom</artifactId><version>6.1.3</version>
@@ -61,10 +67,10 @@ Then run `compile` to confirm the untouched code builds. A missing JDK 25 is a s
 
 **2. Design.** Split the feature into a **pure part** (decisions on values: parsing, validating, choosing,
 computing, formatting) and the **glue** (servlet/filter/listener code that reads the request and writes the
-response). Put the pure part in static package-private methods or a small final class: most tests go there,
+response; for a batch job, `main()`). Put the pure part in static package-private methods or a small final class: most tests go there,
 with no Servlet API needed.
 
-**3. Tests first.** One test class per production class you add or change, in `src/test/java/<same package>/`,
+**3. Tests first.** One test class per production class you add or change, in `<module>/src/test/java/<same package>/`,
 named `<Class>Test` (JUnit Jupiter). Cover each behaviour from your restated spec:
 - Pure part: the normal case, the absent/default case, edge cases (blank, out of range, unknown, mixed case),
   and, if the output reaches HTML, an injection case (`<script>` comes back escaped or not at all).
@@ -108,7 +114,7 @@ on the tests. Skip this step for features with no HTTP-visible effect and say so
 | Symptom | Fix |
 |---|---|
 | `package jakarta.servlet... does not exist` in tests | servlet-api scope must be `provided` (not `runtime`); `provided` is on the test classpath. |
-| `No tests to run` / `tests=0` | Class name must end in `Test`, live under `src/test/java`, and use `org.junit.jupiter.api.Test`. |
+| `No tests to run` / `tests=0` | Class name must end in `Test`, live under `<module>/src/test/java` (not the root), and use `org.junit.jupiter.api.Test`. |
 | Proxy throws `NullPointerException` on a primitive return | The default branch must return `false`/`0` for primitive return types (see the example). |
 | Smoke returns 404 | Path is relative to the context: pass `world`, not `/java-remote-tomcat/world`. A new servlet needs `@WebServlet`. |
 | Smoke: Tomcat fails to start / port 8080 busy | Another Tomcat holds 8080; stop it (`.claude/skills/tomcat/scripts/tomcat.sh stop`). |

@@ -25,12 +25,13 @@ If the action above is empty, run `status` and report it.
 - Settings live in `.claude/tomcat.env` (all commented out = local `~/tomcat`, HTTP 8080, JDWP 8000). For a remote
   server set `TOMCAT_HOST` (ssh destination) and `TOMCAT_HOME` (absolute path on that host) there; deploy then goes
   over rsync+ssh and HTTP/JDWP are tunnelled to localhost, so URLs stay `http://localhost:<port>/...`.
-- A URL is `/<finalName from pom.xml>/<@WebServlet urlPatterns>`; `url <File.java>` derives it.
+- A URL is `/<finalName from webapp/pom.xml>/<@WebServlet urlPatterns>`; `url <File.java>` derives it. The WAR is the
+  `webapp/` module (override with `WEBAPP_DIR` in `.claude/tomcat.env`); the `batch/` module never deploys.
 
 ## Commands
 | Command | What it does | Success line |
 |---|---|---|
-| `build` | `./mvnw clean package`; exploded app in `target/<finalName>/` | `BUILD_OK target/<ctx>` |
+| `build` | `./mvnw clean package -pl webapp -am` (the WAR module only); exploded app in `webapp/target/<finalName>/` | `BUILD_OK webapp/target/<ctx>` |
 | `deploy` | rsync the exploded app into `webapps/<finalName>/`. A running Tomcat does **not** reload it (no `reloadable`, no `web.xml` to watch): new code takes effect at the next start, so use `up`. Removes a stale `webapps/<finalName>.war`, which would shadow it (refuses while Tomcat runs: use `up`) | `DEPLOY_OK` |
 | `start [--debug]` | `catalina.sh start`, wait for startup and the context's deployment; `--debug` = `jpda start` with JDWP on `localhost:$JPDA_PORT`. Refuses if already up. | `UP_OK http=...` |
 | `stop` (= `down`) | `shutdown.sh`, wait for the port to free; kills only a Tomcat JVM if shutdown hangs | `DOWN_OK` |

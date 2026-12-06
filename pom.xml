@@ -4,15 +4,22 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
+    <!-- Parent/aggregator: shared settings only. The deployable artifacts come from the modules. -->
     <groupId>com.example</groupId>
-    <artifactId>java-remote-tomcat</artifactId>
+    <artifactId>java-remote-tomcat-parent</artifactId>
     <version>1.0-SNAPSHOT</version>
-    <packaging>war</packaging>
+    <packaging>pom</packaging>
+
+    <modules>
+        <module>webapp</module>   <!-- the WAR deployed to Tomcat -->
+        <module>batch</module>    <!-- standalone jobs with main(), run with plain java -->
+    </modules>
 
     <properties>
-        <!-- Java 25 bytecode (class file 69). Tomcat 11 itself needs only Java 17, but this WAR needs a Tomcat
-             running on JDK 25+: on an older JDK, loading the servlets fails with UnsupportedClassVersionError.
-             A remote Tomcat uses its own JDK (its setenv.sh / JAVA_HOME), not the one this was built with. -->
+        <!-- Java 25 bytecode (class file 69) for every module. Tomcat 11 itself needs only Java 17, but the WAR
+             needs a Tomcat running on JDK 25+: on an older JDK, loading the servlets fails with
+             UnsupportedClassVersionError. A remote Tomcat uses its own JDK (its setenv.sh / JAVA_HOME), not the one
+             this was built with; the batch jar likewise needs java 25+ wherever it runs. -->
         <maven.compiler.release>25</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     </properties>
@@ -26,37 +33,36 @@
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>
+            <!-- Servlet 6.1 (Jakarta EE 11) = Tomcat 11. Only the webapp module may use it. -->
+            <dependency>
+                <groupId>jakarta.servlet</groupId>
+                <artifactId>jakarta.servlet-api</artifactId>
+                <version>6.1.0</version>
+            </dependency>
         </dependencies>
     </dependencyManagement>
 
-    <dependencies>
-        <!-- Servlet 6.1 (Jakarta EE 11) = Tomcat 11. "provided": Tomcat supplies it at runtime. -->
-        <dependency>
-            <groupId>jakarta.servlet</groupId>
-            <artifactId>jakarta.servlet-api</artifactId>
-            <version>6.1.0</version>
-            <scope>provided</scope>
-        </dependency>
-        <dependency>
-            <groupId>org.junit.jupiter</groupId>
-            <artifactId>junit-jupiter</artifactId>
-            <scope>test</scope>
-        </dependency>
-    </dependencies>
-
     <build>
-        <!-- Produces target/java-remote-tomcat.war, served by Tomcat at /java-remote-tomcat -->
-        <finalName>java-remote-tomcat</finalName>
+        <pluginManagement>
+            <plugins>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-war-plugin</artifactId>
+                    <version>3.4.0</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-jar-plugin</artifactId>
+                    <version>3.4.2</version>
+                </plugin>
+            </plugins>
+        </pluginManagement>
+        <!-- Inherited by every module. -->
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-compiler-plugin</artifactId>
                 <version>3.13.0</version>
-            </plugin>
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-war-plugin</artifactId>
-                <version>3.4.0</version>
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>

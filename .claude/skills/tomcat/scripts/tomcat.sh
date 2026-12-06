@@ -3,8 +3,9 @@
 # Shared by the tomcat-debug skill (start --debug, then debugmcp) and the feature-impl skill (smoke tests).
 #
 # Usage: tomcat.sh <command> [args]
-#   build                      ./mvnw clean package -> exploded webapp in target/<finalName>/
-#   deploy                     rsync target/<finalName>/ -> $TOMCAT_HOME/webapps/<finalName>/ (needs build)
+#   build                      ./mvnw clean package (WAR module + what it needs) -> exploded webapp in
+#                              <webapp module>/target/<finalName>/
+#   deploy                     rsync <webapp module>/target/<finalName>/ -> $TOMCAT_HOME/webapps/<finalName>/ (needs build)
 #   start [--debug]            catalina.sh start, wait until the context is deployed; --debug adds
 #                              JDWP on localhost:$JPDA_PORT (jpda start). Fails if Tomcat is already up.
 #   stop | down                shutdown Tomcat (+ close ssh tunnel), wait until the port is free
@@ -26,6 +27,8 @@
 #   JPDA_PORT     JDWP port for start --debug; always bound to the    default: 8000
 #                 server's localhost (remote: reached through an ssh tunnel, never exposed: JDWP has no auth)
 #   JAVA_HOME     default: /usr/libexec/java_home -v 25 (local only)
+#   WEBAPP_DIR    the WAR module's directory, relative to the root   default: webapp if webapp/pom.xml
+#                 ("." for a single-module project)                   exists, else .
 
 set -euo pipefail
 
@@ -53,17 +56,25 @@ info() { echo "==> $*"; }
 
 [[ -f "$PROJECT_DIR/pom.xml" ]] || die "run from the Maven project root (no pom.xml in $PROJECT_DIR)"
 
+# Multi-module: the root pom is only the parent; the WAR (and its <finalName>) lives in a module.
+if [[ -z "${WEBAPP_DIR:-}" ]]; then
+  if [[ -f webapp/pom.xml ]]; then WEBAPP_DIR=webapp; else WEBAPP_DIR=.; fi
+fi
+WAR_POM="$WEBAPP_DIR/pom.xml"
+[[ -f "$WAR_POM" ]] || die "no WAR module pom at $WAR_POM (set WEBAPP_DIR)"
+
 # <finalName> wins; fall back to <artifactId> of the project (first one after </parent>, if any).
 context_name() {
   local name
-  name="$(sed -n 's:.*<finalName>\(.*\)</finalName>.*:\1:p' "$PROJECT_DIR/pom.xml" | head -1)"
-  [[ -z "$name" ]] && name="$(sed '/<parent>/,/<\/parent>/d' "$PROJECT_DIR/pom.xml" \
+  name="$(sed -n 's:.*<finalName>\(.*\)</finalName>.*:\1:p' "$WAR_POM" | head -1)"
+  [[ -z "$name" ]] && name="$(sed '/<parent>/,/<\/parent>/d' "$WAR_POM" \
                                | sed -n 's:.*<artifactId>\(.*\)</artifactId>.*:\1:p' | head -1)"
-  [[ -n "$name" ]] || die "cannot determine context name from pom.xml"
+  [[ -n "$name" ]] || die "cannot determine context name from $WAR_POM"
   echo "$name"
 }
 
 CTX="$(context_name)"
+OUT="${WEBAPP_DIR#./}/target/$CTX"; OUT="${OUT#./}"   # exploded webapp produced by the build
 
 # Run a command on the Tomcat machine (locally or over ssh).
 on_server() {
@@ -111,14 +122,18 @@ close_tunnel() {
 
 cmd_build() {
   info "building $CTX (JAVA_HOME=$JAVA_HOME)"
-  ./mvnw -q clean package || die "maven build failed"
-  [[ -d "target/$CTX/WEB-INF" ]] || die "exploded webapp target/$CTX/ not produced"
-  echo "BUILD_OK target/$CTX"
+  # -pl/-am: build only the WAR module and the modules it depends on (a broken batch job must not block a deploy).
+  local sel=()
+  [[ "$WEBAPP_DIR" != . ]] && sel=(-pl "$WEBAPP_DIR" -am)
+  # ${sel[@]+...}: bash 3.2 (macOS /bin/bash) treats an empty array as unbound under set -u.
+  ./mvnw -q clean package ${sel[@]+"${sel[@]}"} || die "maven build failed"
+  [[ -d "$OUT/WEB-INF" ]] || die "exploded webapp $OUT/ not produced"
+  echo "BUILD_OK $OUT"
 }
 
 cmd_deploy() {
-  [[ -d "target/$CTX/WEB-INF" ]] || die "target/$CTX/ missing; run build first"
-  info "deploying target/$CTX/ -> $TC/webapps/$CTX/"
+  [[ -d "$OUT/WEB-INF" ]] || die "$OUT/ missing; run build first"
+  info "deploying $OUT/ -> $TC/webapps/$CTX/"
   if [[ -z "$TOMCAT_HOST" ]]; then
     [[ -x "$TC/bin/catalina.sh" ]] || die "no Tomcat at $TC (set TOMCAT_HOME)"
   fi
@@ -131,9 +146,9 @@ cmd_deploy() {
     on_server "rm -f \"$TC/webapps/$CTX.war\""
   fi
   if [[ -z "$TOMCAT_HOST" ]]; then
-    rsync -a --delete "target/$CTX/" "$TC/webapps/$CTX/"
+    rsync -a --delete "$OUT/" "$TC/webapps/$CTX/"
   else
-    rsync -a --delete -e ssh "target/$CTX/" "$TOMCAT_HOST:$TC/webapps/$CTX/"
+    rsync -a --delete -e ssh "$OUT/" "$TOMCAT_HOST:$TC/webapps/$CTX/"
   fi
   echo "DEPLOY_OK $TC/webapps/$CTX/"
 }
@@ -224,7 +239,7 @@ cmd_start() {
 }
 
 cmd_up() {
-  [[ -d "target/$CTX/WEB-INF" ]] || die "target/$CTX/ missing; run build first"
+  [[ -d "$OUT/WEB-INF" ]] || die "$OUT/ missing; run build first"
   port_open "$HTTP_PORT" && cmd_down
   cmd_deploy
   cmd_start "$@"
@@ -301,5 +316,5 @@ case "${1:-}" in
   url)         shift; cmd_url "$@" ;;
   request)     shift; cmd_request "$@" ;;
   response)    shift; cmd_response "$@" ;;
-  *) sed -n '2,28p' "$0"; exit 1 ;;
+  *) sed -n '2,31p' "$0"; exit 1 ;;
 esac

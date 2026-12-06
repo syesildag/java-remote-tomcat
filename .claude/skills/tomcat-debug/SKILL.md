@@ -21,7 +21,7 @@ Request: $ARGUMENTS
 If the request names no file and line, say that a breakpoint location is needed and stop without starting anything.
 
 ## Inputs (from the request)
-- **Breakpoint** (required): file + line. Resolve it to an absolute path under `src/main/java`. Given only a
+- **Breakpoint** (required): file + line. Resolve it to an absolute path under `webapp/src/main/java`. Given only a
   class or method name, find it with Grep and use the method's first executable line.
 - **Request**: URL, method, headers, body. Default: GET on the URL that the script's `url` command derives.
 - **Questions**: what to find out at the breakpoint. Default: confirm the hit, report the position, list
@@ -50,12 +50,12 @@ If the request names no file and line, say that a breakpoint location is needed 
 `configurations`):
 ```json
 { "type": "java", "name": "Attach to Tomcat", "request": "attach", "hostName": "localhost", "port": 8000,
-  "projectName": "<artifactId from pom.xml>", "sourcePaths": ["${workspaceFolder}/src/main/java"] }
+  "projectName": "<artifactId from webapp/pom.xml>", "sourcePaths": ["${workspaceFolder}/webapp/src/main/java"] }
 ```
 The JVM only stops on executable statements. If the given line is a comment, blank, an import, an annotation
 or a lone brace, use the next statement and mention the move in the report.
 
-**1. Build.** Run `tomcat.sh build` (`./mvnw clean package`; exploded app in `target/<finalName>/`). On
+**1. Build.** Run `tomcat.sh build` (`./mvnw clean package -pl webapp -am`; exploded app in `webapp/target/<finalName>/`). On
 failure, report the compiler errors and stop. Nothing has started yet, so there's nothing to clean up.
 
 **2. Deploy + start.** Run `tomcat.sh up --debug`: it stops a running Tomcat, rsyncs the exploded dir to

@@ -8,7 +8,7 @@
             "hostName": "localhost",
             "port": 8000,
             "projectName": "java-remote-tomcat",
-            "sourcePaths": ["${workspaceFolder}/src/main/java"]
+            "sourcePaths": ["${workspaceFolder}/webapp/src/main/java"]
         }
     ]
 }
