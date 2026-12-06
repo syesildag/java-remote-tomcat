@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-A minimal Maven WAR project deployed to **Apache Tomcat 11** (Jakarta EE 11 / Servlet 6.1), compiled with `maven.compiler.release` 25 (Amazon Corretto 25). No web.xml, no frameworks, no tests yet.
+A minimal Maven WAR project deployed to **Apache Tomcat 11** (Jakarta EE 11 / Servlet 6.1), compiled to Java 25 bytecode (`maven.compiler.release` 25, Amazon Corretto 25), so every Tomcat that runs the WAR, remote included, must run on JDK 25+ (Tomcat 11 itself only needs 17). No web.xml, no frameworks; JUnit unit tests under `src/test/java`.
 
 ## Commands
 
@@ -15,14 +15,14 @@ Maven is not installed globally — always use the wrapper (pinned Maven 3.10.2,
 ./mvnw -q compile             # quick compile check
 ```
 
-There is no test suite or linter configured. If tests are added (JUnit 5 + Surefire), run a single one with `./mvnw test -Dtest=ClassName#method`.
+`./mvnw test` runs the JUnit tests (JUnit 6 BOM + Surefire); one test: `./mvnw test -Dtest=ClassName#method`. No linter is configured.
 
 ## Local Tomcat
 
 A Tomcat 11 install lives outside the repo at `~/tomcat` (official tarball, not Homebrew), running on `JAVA_HOME`:
 
 ```sh
-cp target/java-remote-tomcat.war ~/tomcat/webapps/
+cp target/java-remote-tomcat.war ~/tomcat/webapps/   # the tomcat skill's deploy removes this WAR again: it would shadow its exploded dir
 ~/tomcat/bin/startup.sh               # port 8080 (conf/server.xml); shutdown port 8005
 tail -f ~/tomcat/logs/catalina.out    # deployment errors appear here
 ~/tomcat/bin/shutdown.sh

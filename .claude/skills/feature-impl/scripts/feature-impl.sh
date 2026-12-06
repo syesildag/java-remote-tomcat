@@ -8,8 +8,10 @@
 #   compile                   compile main + test sources                -> COMPILE_OK
 #   test [Class[#method]]     run all tests or a selection               -> TEST_OK <summary>
 #   verify                    clean package incl. all tests (the WAR)    -> VERIFY_OK <war>
-#   smoke <path> [curl args]  deploy to Tomcat, request /<ctx>/<path>, print status + body, stop Tomcat
-#                             (one call; Tomcat is always stopped again, even on failure)
+#   smoke [--expect N] <path> [curl args]
+#                             deploy to Tomcat, request /<ctx>/<path>, print status + body, stop Tomcat
+#                             (one call; Tomcat is always stopped again, even on failure). Fails unless
+#                             the status is 2xx/3xx, or exactly N with --expect   -> SMOKE_OK HTTP <code>
 #   guard                     Stop hook: block Claude's first stop while `verify` fails
 #
 # Uses the tomcat skill's script (and .claude/tomcat.env) for build/deploy/start/stop, so all skills
@@ -70,7 +72,10 @@ cmd_test() {
   local sel=()
   [[ $# -gt 0 ]] && sel=("-Dtest=$1" "-Dsurefire.failIfNoSpecifiedTests=false")
   info "running tests ${1:-(all)}"
-  if ./mvnw -q test "${sel[@]}" >/dev/null 2>&1; then
+  # Reports from earlier runs would be summed in and shown as current failures.
+  rm -rf target/surefire-reports
+  # ${sel[@]+...}: bash 3.2 (macOS /bin/bash) treats an empty array as unbound under set -u.
+  if ./mvnw -q test ${sel[@]+"${sel[@]}"} >/dev/null 2>&1; then
     echo "TEST_OK $(summary)"
   else
     failures
@@ -93,7 +98,12 @@ cmd_verify() {
 }
 
 cmd_smoke() {
-  [[ $# -ge 1 ]] || die "usage: smoke <path-after-context> [curl args]"
+  local expect=""
+  if [[ "${1:-}" == --expect ]]; then
+    [[ "${2:-}" =~ ^[1-5][0-9][0-9]$ ]] || die "usage: smoke [--expect <http-status>] <path> [curl args]"
+    expect="$2"; shift 2
+  fi
+  [[ $# -ge 1 ]] || die "usage: smoke [--expect <http-status>] <path-after-context> [curl args]"
   local path="${1#/}"; shift
   [[ -x "$TD" ]] || die "tomcat skill script not found at $TD (needed for deploy)"
   "$TD" build >/dev/null
@@ -104,9 +114,18 @@ cmd_smoke() {
   base="$(sed -n 's/^UP_OK http=\([^ ]*\).*/\1/p' <<<"$up")"; base="${base%/}"
   [[ -n "$base" ]] || die "could not read the base URL from: $up"
   info "request $base/$path"
-  curl -s -i --max-time 15 "$@" "$base/$path" | head -40
-  echo
-  echo "SMOKE_OK $base/$path"
+  # Response to a file, then print from it: piping curl into head could SIGPIPE curl (exit 23) under pipefail.
+  local resp code rc=0
+  resp="$(mktemp)"
+  code="$(curl -s -i --max-time 15 -o "$resp" -w '%{http_code}' "$@" "$base/$path")" || rc=$?
+  head -40 "$resp"; echo; rm -f "$resp"
+  [[ $rc -eq 0 ]] || die "curl failed (exit $rc) for $base/$path"
+  if [[ -n "$expect" ]]; then
+    [[ "$code" == "$expect" ]] || die "HTTP $code, expected $expect, for $base/$path"
+  elif [[ ! "$code" =~ ^[23] ]]; then
+    die "HTTP $code for $base/$path (pass --expect $code if that status is the intended behaviour)"
+  fi
+  echo "SMOKE_OK HTTP $code $base/$path"
 }
 
 cmd_guard() {
@@ -115,7 +134,8 @@ cmd_guard() {
   grep -Eq '"stop_hook_active"[[:space:]]*:[[:space:]]*true' <<<"$input" && exit 0
   local out
   if ! out="$(cmd_verify 2>&1)"; then
-    out="$(tail -25 <<<"$out" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr '\n' ' ')"
+    # JSON strings may not contain raw control characters: surefire stack traces start with tabs.
+    out="$(tail -25 <<<"$out" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr '\t\r\n' '   ' | tr -d '\000-\037\177')"
     printf '{"decision":"block","reason":"feature-impl guard: ./mvnw clean package fails. Fix it before reporting, then run verify again. Output: %s"}\n' "$out"
   fi
   exit 0
@@ -128,5 +148,5 @@ case "${1:-}" in
   verify)    cmd_verify ;;
   smoke)     shift; cmd_smoke "$@" ;;
   guard)     cmd_guard ;;
-  *) sed -n '2,16p' "$0"; exit 1 ;;
+  *) sed -n '2,18p' "$0"; exit 1 ;;
 esac

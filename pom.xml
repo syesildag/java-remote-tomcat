@@ -10,7 +10,9 @@
     <packaging>war</packaging>
 
     <properties>
-        <!-- Tomcat 11 requires Java 17+; target the latest LTS runtime. -->
+        <!-- Java 25 bytecode (class file 69). Tomcat 11 itself needs only Java 17, but this WAR needs a Tomcat
+             running on JDK 25+: on an older JDK, loading the servlets fails with UnsupportedClassVersionError.
+             A remote Tomcat uses its own JDK (its setenv.sh / JAVA_HOME), not the one this was built with. -->
         <maven.compiler.release>25</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     </properties>

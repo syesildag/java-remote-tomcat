@@ -98,7 +98,9 @@ print `VERIFY_OK`. A Stop hook runs the same check when you end your turn: if th
 
 **6. Smoke (HTTP-visible features, unless "no smoke").** Run `smoke <path-after-context> [curl args]`, e.g.
 `smoke 'world?lang=tr'`, `smoke api/items -X POST -d 'x=1'`, `smoke world -H 'Accept-Language: de'`. One call
-deploys, requests, prints status + body and stops Tomcat again. Request each new behaviour once, plus one
+deploys, requests, prints status + body and stops Tomcat again. It prints `SMOKE_OK HTTP <code>` only for a
+2xx/3xx status; when an error status is the intended behaviour (e.g. a 400 for invalid input), pass it first:
+`smoke --expect 400 api/items -X POST -d 'qty=-1'`. Request each new behaviour once, plus one
 existing URL to show it still works. If Tomcat is unavailable (`ERROR: no Tomcat at ...`), report that and rely
 on the tests. Skip this step for features with no HTTP-visible effect and say so.
 

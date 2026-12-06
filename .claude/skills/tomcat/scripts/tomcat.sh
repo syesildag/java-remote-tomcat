@@ -10,7 +10,8 @@
 #   stop | down                shutdown Tomcat (+ close ssh tunnel), wait until the port is free
 #   up [--debug]               stop (if running) -> deploy -> start [--debug]
 #   keep                       mark the running server as "leave running" (Stop-hook guards skip it)
-#   state                      print STATE stopped | running | kept   (for hooks and scripts)
+#   state                      print STATE stopped | running | kept | debug   (for hooks and scripts);
+#                              debug = running, started by start --debug (tomcat-debug's guard acts only on that)
 #   status                     show ports, deployed context, last log lines
 #   logs [N]                   last N lines of catalina.out (default 50)
 #   url <File.java>            print http://<host>:<port>/<finalName>/<first @WebServlet pattern>
@@ -35,7 +36,7 @@ cd "$PROJECT_DIR"
 HTTP_PORT="${HTTP_PORT:-8080}"
 JPDA_PORT="${JPDA_PORT:-8000}"
 TOMCAT_HOST="${TOMCAT_HOST:-}"
-# Per-project state (curl output, keep-running marker, ssh control socket). Deliberately not under
+# Per-project state (curl output, keep-running and debug-session markers, ssh control socket). Deliberately not under
 # $TMPDIR: Stop hooks and Claude's Bash calls can see different TMPDIRs, and the hook must
 # find the same marker/socket. Kept short: macOS caps unix socket paths at 104 bytes.
 STATE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/tomcat/$(basename "$PROJECT_DIR")-$(printf %s "$PROJECT_DIR" | cksum | cut -d' ' -f1)"
@@ -120,6 +121,16 @@ cmd_deploy() {
   info "deploying target/$CTX/ -> $TC/webapps/$CTX/"
   if [[ -z "$TOMCAT_HOST" ]]; then
     [[ -x "$TC/bin/catalina.sh" ]] || die "no Tomcat at $TC (set TOMCAT_HOME)"
+  fi
+  # A webapps/<ctx>.war (e.g. copied there by hand) takes precedence over the exploded dir: Tomcat would
+  # deploy the archive and may re-expand the old code over what we rsync. Remove it, but only while
+  # Tomcat is stopped: deleting it from a running Tomcat undeploys the context and deletes its directory.
+  if on_server "test -e \"$TC/webapps/$CTX.war\""; then
+    port_open "$HTTP_PORT" && die "$TC/webapps/$CTX.war would shadow this deploy; use up (stops Tomcat, removes it) or delete it with Tomcat stopped"
+    info "removing stale $TC/webapps/$CTX.war (the exploded directory is deployed instead)"
+    on_server "rm -f \"$TC/webapps/$CTX.war\""
+  fi
+  if [[ -z "$TOMCAT_HOST" ]]; then
     rsync -a --delete "target/$CTX/" "$TC/webapps/$CTX/"
   else
     rsync -a --delete -e ssh "target/$CTX/" "$TOMCAT_HOST:$TC/webapps/$CTX/"
@@ -147,7 +158,7 @@ cmd_down() {
     info "Tomcat not running"
   fi
   close_tunnel
-  rm -f "$STATE_DIR/keep-running"
+  rm -f "$STATE_DIR/keep-running" "$STATE_DIR/debug-session"
   echo "DOWN_OK"
 }
 
@@ -160,6 +171,7 @@ cmd_keep() {
 cmd_state() {
   if ! port_open "$HTTP_PORT"; then echo "STATE stopped"
   elif [[ -f "$STATE_DIR/keep-running" ]]; then echo "STATE kept"
+  elif [[ -f "$STATE_DIR/debug-session" ]]; then echo "STATE debug"
   else echo "STATE running"; fi
 }
 
@@ -168,7 +180,7 @@ cmd_start() {
   case "${1:-}" in --debug) debug=1 ;; "") ;; *) die "usage: start [--debug]" ;; esac
   port_open "$HTTP_PORT" && die "Tomcat is already listening on $HTTP_PORT (stop it first, or use up)"
   [[ -z "$TOMCAT_HOST" && ! -x "$TC/bin/catalina.sh" ]] && die "no Tomcat at $TC (set TOMCAT_HOME)"
-  rm -f "$STATE_DIR/keep-running"
+  rm -f "$STATE_DIR/keep-running" "$STATE_DIR/debug-session"
 
   local log_offset
   log_offset="$(on_server "wc -c < \"$TC/logs/catalina.out\" 2>/dev/null || echo 0" | tr -d ' ')"
@@ -198,8 +210,10 @@ cmd_start() {
     echo "--- SEVERE/Exception lines since start ---"
     grep -E -A3 'SEVERE|Exception' <<<"$new_log" | head -40
   fi
-  grep -q "Deployment of web application directory \[.*/$CTX\] has finished" <<<"$new_log" \
+  grep -Eq "Deployment of web application (directory \[.*/$CTX\]|archive \[.*/$CTX\.war\]) has finished" <<<"$new_log" \
     || die "context /$CTX was not deployed (see log above)"
+  # Marks a server tomcat-debug owns; any other running Tomcat is left alone by its Stop hook.
+  [[ -n "$debug" ]] && touch "$STATE_DIR/debug-session"
 
   open_tunnel
   if [[ -n "$debug" ]]; then
@@ -287,5 +301,5 @@ case "${1:-}" in
   url)         shift; cmd_url "$@" ;;
   request)     shift; cmd_request "$@" ;;
   response)    shift; cmd_response "$@" ;;
-  *) sed -n '2,29p' "$0"; exit 1 ;;
+  *) sed -n '2,28p' "$0"; exit 1 ;;
 esac
