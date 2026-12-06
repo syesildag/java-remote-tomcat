@@ -8,6 +8,12 @@
 #   start <Job> [args...]    run java -agentlib:jdwp=...,suspend=y,address=localhost:$BATCH_JPDA_PORT -cp <jar> BatchReplay <Job> [args...]
 #                            detached; returns once JDWP listens. The JVM waits for the debugger before running main().
 #                            Fails if a job started by this script is still alive or the port is taken.
+#   probe-new <pkg.Class>    create a disposable probe (a job with run()) outside the repo, in this script's state dir;
+#                            prints PROBE_NEW <path of its .java>: edit it to call the code under test. Same package as
+#                            that code, so package-private methods are reachable (as in the tests).
+#   probe-build              compile both modules (mvnw compile) and the probe against their classes + the servlet API
+#   probe-clean              delete the probe (the guard also deletes it once the job has ended)
+#                            `start <pkg.Class>` runs the probe with that classpath instead of the batch jar.
 #   state                    STATE none | alive pid=N | exited code=N
 #   output [wait-seconds]    wait up to N s (default 10) for the job to end, then print its stdout+stderr and BATCH_EXIT=<code>
 #                            (BATCH_EXIT=running if it hasn't ended)
@@ -33,6 +39,8 @@ BATCH_MAIN="${BATCH_MAIN:-com.example.batch.BatchReplay}"
 # Outside $TMPDIR on purpose: the Stop hook and Claude's Bash calls can see different TMPDIRs.
 STATE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/batch-debug/$(basename "$PROJECT_DIR")-$(printf %s "$PROJECT_DIR" | cksum | cut -d' ' -f1)"
 LOG="$STATE_DIR/job.log"; PID_FILE="$STATE_DIR/job.pid"; EXIT_FILE="$STATE_DIR/job.exit"
+PROBE_DIR="$STATE_DIR/probe"
+WEBAPP_DIR="${WEBAPP_DIR:-webapp}"
 mkdir -p "$STATE_DIR"
 
 if [[ -z "${JAVA_HOME:-}" && -x /usr/libexec/java_home ]]; then
@@ -58,11 +66,78 @@ cmd_build() {
   echo "BUILD_OK $(jar_path)"
 }
 
+# ---- probes: disposable drivers for any code of the project (webapp included), never written into the repo ----
+
+probe_fqcn() { [[ -s "$PROBE_DIR/class" ]] && cat "$PROBE_DIR/class"; }
+
+servlet_api_jar() {
+  local v
+  v="$(sed -n '/<artifactId>jakarta.servlet-api<\/artifactId>/{n;s:.*<version>\(.*\)</version>.*:\1:p;}' pom.xml | head -1)"
+  [[ -n "$v" ]] && echo "$HOME/.m2/repository/jakarta/servlet/jakarta.servlet-api/$v/jakarta.servlet-api-$v.jar"
+}
+
+cmd_probe_new() {
+  local fqcn="${1:-}"
+  [[ "$fqcn" =~ ^([a-z_][a-z0-9_]*\.)+[A-Z][A-Za-z0-9_]*$ ]] || die "usage: probe-new <package.ClassName>, in the package of the code under test (e.g. com.example.LanguageProbe)"
+  job_alive && die "a job is still alive (pid $(job_pid)); run stop first"
+  rm -rf "$PROBE_DIR"
+  local pkg="${fqcn%.*}" cls="${fqcn##*.}" file
+  file="$PROBE_DIR/src/${pkg//.//}/$cls.java"
+  mkdir -p "$(dirname "$file")" "$PROBE_DIR/classes"
+  cat > "$file" <<EOF
+package $pkg;
+
+import java.io.PrintStream;
+
+/**
+ * Disposable probe (batch-debug): drives the code under test with real values, so a breakpoint in that code shows
+ * what actually happens. Lives outside the repo and is deleted after the run.
+ */
+public final class $cls {
+    public static int run(String[] args, PrintStream out, PrintStream err) {
+        // Call the code under test with args and print what it returns, e.g.
+        // for (String a : args) out.println(a + " -> " + SomeClass.someMethod(a));
+        return 0;
+    }
+}
+EOF
+  echo "$fqcn" > "$PROBE_DIR/class"
+  echo "PROBE_NEW $file"
+}
+
+cmd_probe_build() {
+  local fqcn; fqcn="$(probe_fqcn)" || die "no probe; run probe-new <package.ClassName> first"
+  local src="$PROBE_DIR/src/${fqcn//.//}.java"
+  [[ -f "$src" ]] || die "probe source $src missing"
+  # Current classes of both modules (compile only: the frontend build runs later, in prepare-package).
+  ./mvnw -q compile -pl "$BATCH_DIR,$WEBAPP_DIR" -am || die "project compile failed (errors above)"
+  local api; api="$(servlet_api_jar)"
+  [[ -f "$api" ]] || die "servlet API jar not found ($api)"
+  local cp="$BATCH_DIR/target/classes:$WEBAPP_DIR/target/classes:$api"
+  rm -rf "$PROBE_DIR/classes"; mkdir -p "$PROBE_DIR/classes"
+  "$JAVA_HOME/bin/javac" --release 25 -g -cp "$cp" -d "$PROBE_DIR/classes" "$src" \
+    || die "probe compile failed (errors above). Package-private code needs the probe in the same package."
+  echo "$PROBE_DIR/classes:$cp" > "$PROBE_DIR/cp"
+  echo "PROBE_OK $fqcn (run it with: start $fqcn [args...])"
+}
+
+cmd_probe_clean() {
+  job_alive && die "the job is still alive (pid $(job_pid)); run stop first"
+  rm -rf "$PROBE_DIR"
+  echo "PROBE_CLEAN_OK"
+}
+
 cmd_start() {
   [[ $# -ge 1 ]] || die "usage: start <Job> [args...]"
   job_alive && die "a job is still alive (pid $(job_pid)); run stop first"
-  local jar; jar="$(jar_path)"
-  [[ -f "$jar" ]] || die "$jar missing; run build first"
+  local jar
+  if [[ "$1" == "$(probe_fqcn)" ]]; then   # the probe: its classes + both modules' classes + servlet API
+    [[ -s "$PROBE_DIR/cp" ]] || die "probe not built; run probe-build first"
+    jar="$(cat "$PROBE_DIR/cp")"
+  else
+    jar="$(jar_path)"
+    [[ -f "$jar" ]] || die "$jar missing; run build first"
+  fi
   [[ -x "$JAVA_HOME/bin/java" ]] || die "no java in JAVA_HOME=$JAVA_HOME (need JDK 25)"
   if lsof -nP -iTCP:"$BATCH_JPDA_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
     die "port $BATCH_JPDA_PORT already in use: $(lsof -nP -iTCP:"$BATCH_JPDA_PORT" -sTCP:LISTEN | tail -1)"
@@ -113,21 +188,25 @@ cmd_stop() {
 
 cmd_guard() {
   local input; input="$(cat || true)"
-  job_alive || exit 0
+  if ! job_alive; then rm -rf "$PROBE_DIR"; exit 0; fi   # a finished run leaves no probe behind
   if ! grep -Eq '"stop_hook_active"[[:space:]]*:[[:space:]]*true' <<<"$input"; then
     printf '%s\n' '{"decision":"block","reason":"The batch job JVM started by batch-debug is still alive. Finish the cleanup: continue_execution, clear_all_breakpoints, stop_debugging, batch-debug.sh output, then batch-debug.sh stop."}'
     exit 0
   fi
   cmd_stop >/dev/null 2>&1   # second stop attempt: clean up ourselves, never loop
+  rm -rf "$PROBE_DIR"
   exit 0
 }
 
 case "${1:-}" in
   build)  cmd_build ;;
+  probe-new)   shift; cmd_probe_new "$@" ;;
+  probe-build) cmd_probe_build ;;
+  probe-clean) cmd_probe_clean ;;
   start)  shift; cmd_start "$@" ;;
   state)  cmd_state ;;
   output) shift; cmd_output "$@" ;;
   stop)   cmd_stop ;;
   guard)  cmd_guard ;;
-  *) sed -n '2,25p' "$0"; exit 1 ;;
+  *) sed -n '2,/^$/p' "$0"; exit 1 ;;
 esac

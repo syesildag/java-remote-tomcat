@@ -1,9 +1,9 @@
 ---
 name: batch-debug
-description: Live-debug a batch job of this project's batch module (a class with main() in com.example.batch). Builds the jar, starts the job suspended under JDWP through the generic BatchReplay launcher with the job name and arguments given here, attaches the debugmcp debugger, stops at a breakpoint, inspects runtime values, lets the job finish and reports its output and exit code.
-when_to_use: Use whenever the user wants to set a breakpoint in a batch job, step through one, or see what a variable actually is while a job runs with particular arguments, even if they only say "debug HelloJob with Tomcat" or "why does ImportJob exit 2 for this file". Not for servlets on Tomcat (use tomcat-debug), compile errors or unit tests.
-argument-hint: "<File.java:line> <Job> [job args...] [-- questions]"
-allowed-tools: Bash(.claude/skills/batch-debug/scripts/batch-debug.sh *), Read, Grep, Glob, mcp__debugmcp__add_breakpoint, mcp__debugmcp__remove_breakpoint, mcp__debugmcp__clear_all_breakpoints, mcp__debugmcp__list_breakpoints, mcp__debugmcp__start_debugging, mcp__debugmcp__stop_debugging, mcp__debugmcp__get_debug_status, mcp__debugmcp__continue_execution, mcp__debugmcp__step_over, mcp__debugmcp__step_into, mcp__debugmcp__step_out, mcp__debugmcp__evaluate_expression, mcp__debugmcp__get_variables_values, mcp__debugmcp__list_variable_names
+description: Live-debug a batch job of this project's batch module (a class with main() in com.example.batch). Builds the jar, starts the job suspended under JDWP through the generic BatchReplay launcher with the job name and arguments given here, attaches the debugmcp debugger, stops at a breakpoint, inspects runtime values, lets the job finish and reports its output and exit code. Probe mode does the same for any code of the project, webapp included: a disposable job, written outside the repo and deleted afterwards, calls the code under test so a breakpoint in it shows real values, with no Tomcat.
+when_to_use: Use whenever the user wants to set a breakpoint in a batch job, step through one, or see what a variable actually is while a job runs with particular arguments, even if they only say "debug HelloJob with Tomcat" or "why does ImportJob exit 2 for this file". Also (probe mode) to reproduce or explain a bug in any method, webapp code included, by calling it directly under the debugger ("why does language("pt-BR") return en", "show what parseX does with this input"). Not for servlets in a running Tomcat with real requests (use tomcat-debug), compile errors or unit tests.
+argument-hint: "<File.java:line> <Job> [job args...] [-- questions]  |  probe <what to call, with which inputs> <File.java:line> [-- questions]"
+allowed-tools: Bash(.claude/skills/batch-debug/scripts/batch-debug.sh *), Read, Grep, Glob, Write, Edit, mcp__debugmcp__add_breakpoint, mcp__debugmcp__remove_breakpoint, mcp__debugmcp__clear_all_breakpoints, mcp__debugmcp__list_breakpoints, mcp__debugmcp__start_debugging, mcp__debugmcp__stop_debugging, mcp__debugmcp__get_debug_status, mcp__debugmcp__continue_execution, mcp__debugmcp__step_over, mcp__debugmcp__step_into, mcp__debugmcp__step_out, mcp__debugmcp__evaluate_expression, mcp__debugmcp__get_variables_values, mcp__debugmcp__list_variable_names
 hooks:
   Stop:
     - hooks:
@@ -19,9 +19,12 @@ Request: $ARGUMENTS
 ## Inputs (from the request)
 - **Job** (required): the class to run, as a simple name in `com.example.batch` (`HelloJob`) or fully qualified. Given only a
   file, use its class. If the request names no job, say so and stop without starting anything.
+  A request starting with `probe` (or asking what some method does with given inputs, rather than how a job runs)
+  is **probe mode**: the job is a disposable probe you write, see "Probe mode" below.
 - **Job arguments**: everything after the job name, in order, passed through unchanged, up to a standalone `--`; what
   follows `--` is the questions, never job arguments. Quote arguments that contain spaces in the shell call. None given = run the job without arguments, and say so.
-- **Breakpoint**: file + line, resolved to an absolute path under `batch/src/main/java`. Given only a method, use its first
+- **Breakpoint**: file + line, resolved to an absolute path under `batch/src/main/java` (in probe mode, also
+  `webapp/src/main/java`). Given only a method, use its first
   executable line. None given = the first executable line of the job's `run` (or `main`), and say so. More than one is fine.
 - **Questions**: what to find out. Default: confirm the hit, report the position, list the locals, and give the values
   that decide the job's path (arguments, branch conditions).
@@ -37,8 +40,31 @@ Request: $ARGUMENTS
 - Every shell step is a command of `.claude/skills/batch-debug/scripts/batch-debug.sh`, called by that exact path from the project
   root (shell state doesn't persist between Bash calls, and the fixed spelling is what the permission rule matches). It
   prints `*_OK ...` on success, or `ERROR: ...` with a non-zero exit.
-- You are an observer: leave application code unchanged so the run reflects the user's code. The only file you may
-  write is `.vscode/launch.json` (step 0).
+- You are an observer: leave application code unchanged so the run reflects the user's code. The only files you may
+  write are `.vscode/launch.json` (step 0) and, in probe mode, the probe's own `.java` file outside the repo.
+
+## Probe mode (a disposable job for any code)
+Use it to see what a method does with given inputs, for example to reproduce a bug, in code that no batch job calls,
+webapp code included. No Tomcat, no HTTP, no deploy: just the code path, with real values under the debugger.
+- **Where it lives:** `probe-new` creates the probe in this script's state dir (`~/.cache/batch-debug/…/probe/`), never
+  in the repo, so it can't be committed. `probe-build` compiles it against **both** modules' classes plus the servlet
+  API; that's how a probe can call webapp code although the batch module itself must not depend on the webapp.
+- **Its package:** use the package of the code under test (`com.example.LanguageProbe` to call `HelloServlet`).
+  The interesting methods are package-private, and a probe in another package fails to compile with "is not public".
+- **Its shape:** the generated skeleton is a job with `public static int run(String[] args, PrintStream out,
+  PrintStream err)`. Make it call the code under test with `args` and print each result. Keep it a driver: no
+  assertions and no copies of the logic being probed.
+- **Breakpoints go in the code under test**, not in the probe: that frame holds the values that matter. Verified:
+  "Attach to Batch" hits and evaluates in webapp classes too, so no other launch config is needed.
+- **Steps 1 and 2 become:**
+  1. `batch-debug.sh probe-new <package.ClassName>` prints `PROBE_NEW <path>`.
+  2. Fill in `run()` at that path with Edit.
+  3. `batch-debug.sh probe-build` (runs `mvnw compile` for both modules, then compiles the probe) prints `PROBE_OK <fqcn>`.
+  4. `batch-debug.sh start <fqcn> [inputs...]`.
+
+  Steps 3 to 5 are unchanged.
+- **Erase:** after step 5, `batch-debug.sh probe-clean`. The Stop hook also deletes a probe left behind once its job
+  has ended. Report the probe's source in your report, so the reader sees exactly what was called.
 
 ## Procedure
 **0. Preconditions.** `.vscode/launch.json` must contain this configuration (create the file, or merge into `configurations`):
@@ -89,6 +115,7 @@ from an earlier run; `batch-debug.sh stop` frees it if this script started it, o
 3. `stop_debugging` if a session is still active (after the job ends debugmcp usually reports `no-session` by itself;
    ignore its canned "ROOT CAUSE ANALYSIS CHECKPOINT" text).
 4. `batch-debug.sh stop`: kills the JVM if still alive; harmless otherwise.
+5. Probe mode: `batch-debug.sh probe-clean` deletes the probe.
 
 A Stop hook checks this: if the job's JVM is still alive when you end your turn, it sends you back once to finish step 5,
 and on a second stop it kills the JVM itself.
@@ -97,6 +124,7 @@ and on a second stop it kills the JVM itself.
 1. **Result**: breakpoint hit or not (and why), the job's exit code and its output.
 2. **Where**: `File.java:line` in `Class.method`, plus the application frames that led there (no JDK frames).
 3. **Findings**: each question → answer + the expression or variable read that proves it, e.g. `name.equals("Tomcat") → true`.
-4. **Steps**: one line each: build, the exact `COMMAND` line from `start`, breakpoints, steps and evaluations.
-5. **Cleanup**: breakpoints cleared, debugger detached, JVM ended (`STATE exited code=N`).
+4. **Steps**: one line each: build, the exact `COMMAND` line from `start`, breakpoints, steps and evaluations. In probe
+   mode, also the probe's `run()` body (a few lines), so the reader sees exactly what was called.
+5. **Cleanup**: breakpoints cleared, debugger detached, JVM ended (`STATE exited code=N`), probe deleted (probe mode).
 6. **Anomalies**: a moved breakpoint, evaluation unavailable (and the fix), surprising values. Omit if none.

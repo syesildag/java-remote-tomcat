@@ -1,7 +1,7 @@
 ---
 name: feature-impl
 description: Implement a feature described in the prompt in this Java project (Tomcat webapp with a React frontend, or batch jobs), write JUnit tests for it, prove the build compiles and the tests pass, smoke-test HTTP-visible changes on Tomcat, check page changes in a real browser with the playwright skill, live-debug batch job changes with the batch-debug skill, and report back.
-when_to_use: Use whenever the user wants new or changed behaviour in this codebase, described in their own words ("add a ?name= parameter to HelloServlet", "add a /health endpoint returning JSON", "add a filter that logs request timings", "let HelloJob greet several names"), including when they also want tests for it. Not for runtime debugging alone (use tomcat-debug or batch-debug) or pure refactors without new behaviour.
+when_to_use: Use whenever the user wants new or changed behaviour in this codebase, described in their own words ("add a ?name= parameter to HelloServlet", "add a /health endpoint returning JSON", "add a filter that logs request timings", "let HelloJob greet several names"), including when they also want tests for it, and bug fixes ("fix X, it returns Y instead of Z"): it reproduces the bug under the debugger first. Not for runtime debugging alone (use tomcat-debug or batch-debug) or pure refactors without new behaviour.
 argument-hint: "<feature description> [no smoke] [no browser]"
 allowed-tools: Bash(.claude/skills/feature-impl/scripts/feature-impl.sh *), Bash(.claude/skills/batch-debug/scripts/batch-debug.sh *), Skill(batch-debug), Skill(playwright), Bash(.claude/skills/playwright/scripts/pw.sh *), Bash(.claude/skills/tomcat/scripts/tomcat.sh *), Read, Grep, Glob, Edit, Write, mcp__debugmcp__add_breakpoint, mcp__debugmcp__clear_all_breakpoints, mcp__debugmcp__start_debugging, mcp__debugmcp__stop_debugging, mcp__debugmcp__get_debug_status, mcp__debugmcp__continue_execution, mcp__debugmcp__step_over, mcp__debugmcp__step_into, mcp__debugmcp__step_out, mcp__debugmcp__evaluate_expression, mcp__debugmcp__get_variables_values, mcp__debugmcp__list_variable_names
 hooks:
@@ -12,7 +12,7 @@ hooks:
 ---
 
 Implement the feature described below in this Java project (Tomcat 11 webapp with Jakarta Servlet 6.1, and batch
-jobs; Java 25, Maven wrapper) and prove it works: **read the feature → preflight → design → test first → implement →
+jobs; Java 25, Maven wrapper) and prove it works: **read the feature → preflight → design → (bug: reproduce) → test first → implement →
 verify → smoke + browser check (webapp) or live debug (batch) → report**. Work from the feature description below; where it is silent, choose sensible defaults
 and say which.
 
@@ -71,6 +71,25 @@ Then run `compile` to confirm the untouched code builds. A missing JDK 25 is a s
 computing, formatting) and the **glue** (servlet/filter/listener code that reads the request and writes the
 response; for a batch job, `main()`). Put the pure part in static package-private methods or a small final class: most tests go there,
 with no Servlet API needed.
+
+**2b. Reproduce (bug fixes only).** When the request says existing code behaves wrongly ("fix …", "X returns Y
+instead of Z", "crashes when …"), first watch the bug happen, and see why, before writing any test or fix.
+- **How:** invoke the **batch-debug** skill in probe mode with the Skill tool, `skill: "batch-debug"`, args
+  `probe <the call, with the failing input> <File.java:line> -- <the deciding value: expected vs actual>`. The line is
+  where the wrong value gets decided. The probe calls the code directly (webapp code too) under the debugger, with no
+  Tomcat, and is deleted afterwards.
+  Example: `probe HelloServlet.language("pt-BR") HelloServlet.java:83 -- primary should be "pt"; is "pt" in GREETINGS? expect fallback "en"`.
+- **Use the result:**
+  - The probe's input and the value it observed become the failing test in step 3, so the test reproduces exactly
+    what you saw.
+  - If the probe shows the code already behaves as the user expects, the bug is elsewhere (another caller, the
+    frontend, the deployment) or the report is mistaken. Say so; never "fix" correct code.
+- **Skip it, and say why,** when:
+  - reading the code already makes the cause certain;
+  - the bug only shows over HTTP or in the browser: reproduce it with the smoke test, or with the playwright skill's
+    `route` mocking, instead.
+- **Limit:** one probe run, a second only if the first missed the path. After the fix, the failing test turning green
+  is the proof; re-running the same probe for an "after" value is optional.
 
 **3. Tests first.** One test class per production class you add or change, in `<module>/src/test/java/<same package>/`,
 named `<Class>Test` (JUnit Jupiter). Cover each behaviour from your restated spec:
@@ -175,7 +194,8 @@ can't start, report that and rely on smoke and tests. If the Skill tool can't fi
 1. **Feature**: the prompt's request restated as the behaviours you implemented, plus how to see each one
    (URL example, or the class/method to call).
 2. **Changes**: files touched, one line each (what and why).
-3. **Tests**: test names, and the RED → GREEN evidence (the failing run, then `TEST_OK tests=N ...`).
+3. **Tests**: test names, and the RED → GREEN evidence (the failing run, then `TEST_OK tests=N ...`). For a bug: the
+   probe run first (the call, `File.java:line`, the deciding value it showed), or why it was skipped.
 4. **Verify**: the `VERIFY_OK` line.
 5. **Runtime check**: smoke: each request → HTTP status + the relevant body line; browser: each behaviour → what
    the page showed (text, URL, request statuses, console), plus the screenshot paths, or why the check was skipped;
