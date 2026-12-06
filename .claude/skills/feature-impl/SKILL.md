@@ -1,9 +1,9 @@
 ---
 name: feature-impl
-description: Implement a feature described in the prompt in this Java project (Tomcat webapp or batch jobs), write JUnit tests for it, prove the build compiles and the tests pass, smoke-test HTTP-visible changes on Tomcat, live-debug batch job changes with the batch-debug skill, and report back.
+description: Implement a feature described in the prompt in this Java project (Tomcat webapp with a React frontend, or batch jobs), write JUnit tests for it, prove the build compiles and the tests pass, smoke-test HTTP-visible changes on Tomcat, check page changes in a real browser with the playwright skill, live-debug batch job changes with the batch-debug skill, and report back.
 when_to_use: Use whenever the user wants new or changed behaviour in this codebase, described in their own words ("add a ?name= parameter to HelloServlet", "add a /health endpoint returning JSON", "add a filter that logs request timings", "let HelloJob greet several names"), including when they also want tests for it. Not for runtime debugging alone (use tomcat-debug or batch-debug) or pure refactors without new behaviour.
-argument-hint: "<feature description> [no smoke]"
-allowed-tools: Bash(.claude/skills/feature-impl/scripts/feature-impl.sh *), Bash(.claude/skills/batch-debug/scripts/batch-debug.sh *), Skill(batch-debug), Read, Grep, Glob, Edit, Write, mcp__debugmcp__add_breakpoint, mcp__debugmcp__clear_all_breakpoints, mcp__debugmcp__start_debugging, mcp__debugmcp__stop_debugging, mcp__debugmcp__get_debug_status, mcp__debugmcp__continue_execution, mcp__debugmcp__step_over, mcp__debugmcp__step_into, mcp__debugmcp__step_out, mcp__debugmcp__evaluate_expression, mcp__debugmcp__get_variables_values, mcp__debugmcp__list_variable_names
+argument-hint: "<feature description> [no smoke] [no browser]"
+allowed-tools: Bash(.claude/skills/feature-impl/scripts/feature-impl.sh *), Bash(.claude/skills/batch-debug/scripts/batch-debug.sh *), Skill(batch-debug), Skill(playwright), Bash(.claude/skills/playwright/scripts/pw.sh *), Bash(.claude/skills/tomcat/scripts/tomcat.sh *), Read, Grep, Glob, Edit, Write, mcp__debugmcp__add_breakpoint, mcp__debugmcp__clear_all_breakpoints, mcp__debugmcp__start_debugging, mcp__debugmcp__stop_debugging, mcp__debugmcp__get_debug_status, mcp__debugmcp__continue_execution, mcp__debugmcp__step_over, mcp__debugmcp__step_into, mcp__debugmcp__step_out, mcp__debugmcp__evaluate_expression, mcp__debugmcp__get_variables_values, mcp__debugmcp__list_variable_names
 hooks:
   Stop:
     - hooks:
@@ -13,7 +13,7 @@ hooks:
 
 Implement the feature described below in this Java project (Tomcat 11 webapp with Jakarta Servlet 6.1, and batch
 jobs; Java 25, Maven wrapper) and prove it works: **read the feature → preflight → design → test first → implement →
-verify → smoke (webapp) or live debug (batch) → report**. Work from the feature description below; where it is silent, choose sensible defaults
+verify → smoke + browser check (webapp) or live debug (batch) → report**. Work from the feature description below; where it is silent, choose sensible defaults
 and say which.
 
 Feature: $ARGUMENTS
@@ -33,7 +33,8 @@ If the feature description above is empty, report that the skill needs one
   If it is open-ended ("be creative"), choose one small, testable behaviour within what it describes. Never
   replace the requested feature with a different one.
 - **Runtime check**: on unless the prompt says "no smoke" (or "no debug"). HTTP-visible feature → smoke test on
-  Tomcat; batch job feature → live debug run with the batch-debug skill (step 6b).
+  Tomcat (step 6a), plus a browser check with the playwright skill when users see or use the change in a page
+  (step 6c; "no browser" skips just that); batch job feature → live debug run with the batch-debug skill (step 6b).
 
 ## Ground rules
 - Every shell step goes through one script, by its full path from the project root (shell state doesn't
@@ -129,6 +130,36 @@ fully cleaned up (`STATE exited code=N`) before the next run or your report. Com
 `verify`, then debug again. If the debugger can't attach (debugmcp unavailable), report that and rely on the tests.
 If the Skill tool can't find batch-debug, Read `.claude/skills/batch-debug/SKILL.md` and follow its procedure directly.
 
+**6c. Browser check (webapp features users see or use in a page, unless "no smoke" / "no browser").** Smoke shows what
+the server sends; only a browser shows what the user gets after the React app (`webapp/src/main/frontend`) has run.
+The frontend has no unit tests, so for frontend behaviour this check is the test. Decide per feature:
+
+| The feature changes… | Browser check? |
+|---|---|
+| frontend code (`.tsx`/`.ts`), what the page shows, or how it reacts to clicks, typing, errors | **yes** |
+| a servlet's HTML or data that the page then uses (the shell, attributes React reads, JSON the UI displays) | **yes**: smoke proves the server side, the browser proves the page uses it |
+| only a JSON API, headers or status codes no page uses yet, a filter, a listener | no: smoke is enough; say so |
+
+Run it after 6a, by invoking the **playwright** skill with the Skill tool, `skill: "playwright"`, args:
+`<page> <the behaviours to check, each with its expected result>`. Put all the behaviours in one invocation; a
+second one is only for re-checking after a fix. Write the checks so the browser can disprove them:
+- **Act like the user does:** click the menu and the option, not `goto ?lang=xx`, when the feature is about the click.
+- **Name what decides the result:** the visible text, the URL, the API request and its status, console errors,
+  "no reload" (window marker).
+- **For error handling, make the failure happen:** fake the API with the skill's `route` command (`--status=500`, or
+  JSON of the wrong shape), check the page's reaction, then `unroute` and check that it recovers.
+- **Before/after, if the feature fixes something users saw:** the same scenario that showed the problem.
+
+Example: `world The menu offers all 6 languages after a failed first load (route api/greeting 500 → heading shows
+the server greeting "Merhaba Dünya!" on ?lang=tr, error box with Retry); after unroute, Retry → api/greeting 200,
+error box gone, no reload.`
+
+The playwright skill starts Tomcat if it's down (verify's build is current, so no rebuild), takes screenshots it
+looks at, and stops what it started. Compare its observations with your spec. A mismatch is a bug the tests missed:
+fix it (with a failing test first if the cause is on the Java side), re-run `verify`, then check again. If Tomcat
+can't start, report that and rely on smoke and tests. If the Skill tool can't find playwright, Read
+`.claude/skills/playwright/SKILL.md` and follow it directly.
+
 ## Troubleshooting
 | Symptom | Fix |
 |---|---|
@@ -137,6 +168,8 @@ If the Skill tool can't find batch-debug, Read `.claude/skills/batch-debug/SKILL
 | Proxy throws `NullPointerException` on a primitive return | The default branch must return `false`/`0` for primitive return types (see the example). |
 | Smoke returns 404 | Path is relative to the context: pass `world`, not `/java-remote-tomcat/world`. A new servlet needs `@WebServlet`. |
 | Smoke: Tomcat fails to start / port 8080 busy | Another Tomcat holds 8080; stop it (`.claude/skills/tomcat/scripts/tomcat.sh stop`). |
+| Browser check shows the old page | Tomcat runs an older deployment: after a green `verify`, `.claude/skills/tomcat/scripts/tomcat.sh up` redeploys the new build. |
+| `verify` fails in `frontend-maven-plugin` | TypeScript or rspack error: `cd webapp/src/main/frontend && npm run build` prints it. |
 
 ## Final report (your last message; keep it tight)
 1. **Feature**: the prompt's request restated as the behaviours you implemented, plus how to see each one
@@ -144,6 +177,8 @@ If the Skill tool can't find batch-debug, Read `.claude/skills/batch-debug/SKILL
 2. **Changes**: files touched, one line each (what and why).
 3. **Tests**: test names, and the RED → GREEN evidence (the failing run, then `TEST_OK tests=N ...`).
 4. **Verify**: the `VERIFY_OK` line.
-5. **Runtime check**: smoke: each request → HTTP status + the relevant body line; batch: each debug run →
-   `COMMAND` line, breakpoint hit (`File.java:line`), the decisive value, output and `BATCH_EXIT` (or why it was skipped).
+5. **Runtime check**: smoke: each request → HTTP status + the relevant body line; browser: each behaviour → what
+   the page showed (text, URL, request statuses, console), plus the screenshot paths, or why the check was skipped;
+   batch: each debug run → `COMMAND` line, breakpoint hit (`File.java:line`), the decisive value, output and
+   `BATCH_EXIT` (or why it was skipped).
 6. **Choices & caveats**: how you read ambiguous parts of the prompt, defaults you picked, anything left out.
