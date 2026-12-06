@@ -28,8 +28,8 @@ class HelloServletTest {
         assertTrue(body.startsWith("<!DOCTYPE html>"), body);
         assertTrue(body.contains("<html lang=\"en\">"), body);
         // React mounts on #root and replaces the fallback; without JavaScript the fallback is the page.
-        assertTrue(body.contains("<div id=\"root\" data-lang=\"en\"><h1>Hello World!</h1>"
-                + "<p>Served by Apache Tomcat/test</p></div>"), body);
+        assertTrue(body.contains("<div id=\"root\" data-lang=\"en\" data-languages=\"en,tr,de,fr,es,ja\">"
+                + "<h1>Hello World!</h1><p>Served by Apache Tomcat/test</p></div>"), body);
         // Relative to /<context>/world, so it resolves to /<context>/app/main.js under any context path.
         assertTrue(body.contains("<script src=\"app/main.js\" defer></script>"), body);
         assertEquals("text/html;charset=UTF-8", resp.contentType);
@@ -42,7 +42,25 @@ class HelloServletTest {
         new HelloServlet().doGet(request(Map.of("lang", "de-CH")), resp.proxy());
 
         assertTrue(resp.body().contains("<html lang=\"de\">"), resp.body());
-        assertTrue(resp.body().contains("<div id=\"root\" data-lang=\"de\">"), resp.body());
+        assertTrue(resp.body().contains("<div id=\"root\" data-lang=\"de\" data-languages="), resp.body());
+    }
+
+    @Test
+    void shellHandsTheSupportedLanguagesToReactSoTheMenuWorksWithoutTheApi() {
+        // The React app starts from this list (and the <h1> greeting), so a failed api/greeting call
+        // still leaves every language selectable, which is the way to retry.
+        String page = HelloServlet.page("tr", "Tomcat");
+        assertTrue(page.contains("data-lang=\"tr\" data-languages=\"en,tr,de,fr,es,ja\""), page);
+    }
+
+    @Test
+    void everyAdvertisedLanguageIsActuallySupported() {
+        // A code in data-languages that language() maps elsewhere would show a menu entry that silently
+        // falls back to English.
+        for (String code : HelloServlet.LANGUAGES) {
+            assertEquals(code, HelloServlet.language(code), code);
+        }
+        assertEquals(String.join(",", HelloServlet.LANGUAGES), HelloServlet.languagesAttribute());
     }
 
     @Test

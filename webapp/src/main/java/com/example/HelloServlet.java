@@ -53,11 +53,21 @@ public class HelloServlet extends HttpServlet {
                 + "<head><meta charset=\"UTF-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
                 + "<title>Hello</title></head>\n"
                 + "<body>\n"
-                + "<div id=\"root\" data-lang=\"" + language + "\"><h1>" + greeting(language) + "</h1>"
+                + "<div id=\"root\" data-lang=\"" + language + "\" data-languages=\"" + languagesAttribute() + "\">"
+                + "<h1>" + greeting(language) + "</h1>"
                 + "<p>Served by " + html(serverInfo) + "</p></div>\n"
                 + "<script src=\"app/main.js\" defer></script>\n"
                 + "</body>\n"
                 + "</html>\n";
+    }
+
+    /**
+     * The supported codes for the shell's {@code data-languages} attribute, comma-separated in display order. React
+     * starts its language menu from it, so the menu works even if the first {@code api/greeting} call fails.
+     * Fixed codes only, so it needs no escaping.
+     */
+    static String languagesAttribute() {
+        return String.join(",", LANGUAGES);
     }
 
     /**

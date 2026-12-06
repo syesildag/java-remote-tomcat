@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import Alert from '@mui/material/Alert';
+import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
 import Container from '@mui/material/Container';
@@ -11,18 +12,21 @@ import Select from '@mui/material/Select';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { fetchGreeting, languageName, type Greeting } from './api';
+import type { InitialState } from './initialState';
 
 interface AppProps {
-  /** The language the server already chose for this page (the #root data-lang attribute). */
-  initialLanguage: string;
+  /** What the server already rendered into #root: language, supported languages, greeting. */
+  initial: InitialState;
 }
 
-export default function App({ initialLanguage }: AppProps) {
-  const [language, setLanguage] = useState(initialLanguage);
+export default function App({ initial }: AppProps) {
+  const [language, setLanguage] = useState(initial.language);
   const [data, setData] = useState<Greeting | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Bumped by the Retry button: re-runs the fetch below for the same language.
+  const [attempt, setAttempt] = useState(0);
 
-  // Fetch on every language change; abort the previous request so a slow answer can't overwrite a newer one.
+  // Fetch on every language change (and retry); abort the previous request so a slow answer can't overwrite a newer one.
   useEffect(() => {
     const controller = new AbortController();
     setError(null);
@@ -41,9 +45,12 @@ export default function App({ initialLanguage }: AppProps) {
         }
       });
     return () => controller.abort();
-  }, [language]);
+  }, [language, attempt]);
 
   const loading = data === null || data.language !== language;
+  // Until the API answers (or if it fails), show what the server rendered rather than a placeholder.
+  const greeting = data?.greeting ?? (language === initial.language ? initial.greeting : null) ?? '…';
+  const languages = data?.languages ?? initial.languages;
 
   return (
     <Container maxWidth="sm" sx={{ py: 8 }}>
@@ -52,7 +59,7 @@ export default function App({ initialLanguage }: AppProps) {
         <CardContent>
           <Stack spacing={3}>
             <Typography variant="h3" component="h1" data-testid="greeting">
-              {data?.greeting ?? '…'}
+              {greeting}
             </Typography>
             <FormControl fullWidth>
               <InputLabel id="language-label">Language</InputLabel>
@@ -62,14 +69,25 @@ export default function App({ initialLanguage }: AppProps) {
                 value={language}
                 onChange={(e) => setLanguage(e.target.value)}
               >
-                {(data?.languages ?? [language]).map((code) => (
+                {languages.map((code) => (
                   <MenuItem key={code} value={code}>
                     {languageName(code)}
                   </MenuItem>
                 ))}
               </Select>
             </FormControl>
-            {error ? <Alert severity="error">{error}</Alert> : null}
+            {error ? (
+              <Alert
+                severity="error"
+                action={
+                  <Button color="inherit" size="small" onClick={() => setAttempt((n) => n + 1)}>
+                    Retry
+                  </Button>
+                }
+              >
+                {error}
+              </Alert>
+            ) : null}
             <Typography variant="body2" color="text.secondary">
               Served by {data?.serverInfo ?? '…'} · rendered with React and Material UI
             </Typography>
