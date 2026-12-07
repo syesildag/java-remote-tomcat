@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The tomcat skill: build this Maven webapp and run it on a local or remote Apache Tomcat 11.
-# Shared by the tomcat-debug skill (start --debug, then debugmcp) and the feature-impl skill (smoke tests).
+# Shared by the tomcat-debug skill (start --debug, then debugmcp) and the feature-proof skill (smoke tests).
 #
 # Usage: tomcat.sh <command> [args]
 #   build                      ./mvnw clean package (WAR module + what it needs) -> exploded webapp in

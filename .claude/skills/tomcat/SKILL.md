@@ -1,6 +1,6 @@
 ---
 name: tomcat
-description: Build this Maven webapp and run it on a local or remote Apache Tomcat 11 (build, deploy, start, stop, status, logs, send a request). The base the tomcat-debug and feature-impl skills build on.
+description: Build this Maven webapp and run it on a local or remote Apache Tomcat 11 (build, deploy, start, stop, status, logs, send a request). The base the tomcat-debug and feature-proof skills build on.
 when_to_use: Use whenever the user wants to build the WAR, deploy it, start/stop/restart Tomcat, check whether it is up, read catalina.out, or hit a URL of the deployed app ("deploy it", "start tomcat", "is the server up", "restart with the new build", "show the tomcat logs", "set up hot swap", "hot reload the React page", "start the frontend dev server"). For breakpoints and runtime inspection use tomcat-debug; for implementing features use feature-impl.
 argument-hint: "<build|deploy|start|stop|up|keep|status|logs|url|request|response> [args]"
 allowed-tools: Bash(.claude/skills/tomcat/scripts/tomcat.sh *), Read, Grep, Glob

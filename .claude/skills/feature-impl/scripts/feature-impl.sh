@@ -1,32 +1,24 @@
 #!/usr/bin/env bash
-# Deterministic half of the feature-impl skill: check the test setup, compile, run tests,
-# run the full build, and smoke-test the deployed feature on Tomcat.
-# The code itself is written by Claude following the skill's SKILL.md.
+# Deterministic half of the feature-impl skill: check the test setup, compile, run tests and run the full build.
+# The code itself is written by Claude following the skill's SKILL.md. The runtime proof (smoke, browser,
+# live debug) is the feature-proof skill's job: its script is .claude/skills/feature-proof/scripts/feature-proof.sh.
 #
 # Usage: feature-impl.sh <command> [args]
 #   preflight                 check JDK 25 + pom test setup (junit-jupiter, surefire); prints MISSING: lines
 #   compile                   compile main + test sources                -> COMPILE_OK
 #   test [Class[#method]]     run all tests or a selection               -> TEST_OK <summary>
 #   verify                    clean package of all modules incl. tests   -> VERIFY_OK <war> <jars...>
-#   smoke [--expect N] <path> [curl args]
-#                             deploy to Tomcat, request /<ctx>/<path>, print status + body, stop Tomcat
-#                             (one call; Tomcat is always stopped again, even on failure). Fails unless
-#                             the status is 2xx/3xx, or exactly N with --expect   -> SMOKE_OK HTTP <code>
 #   guard                     Stop hook: block Claude's first stop while `verify` fails, but only during a
 #                             feature-impl run (see "Run marker" below)
 #
 # Run marker: preflight, compile and test mark a feature-impl run as active; a successful verify ends it. The guard
 # acts only while a run is active (and the marker is under 6 hours old), so it never runs `clean package` in other
 # sessions: that would wipe target/classes under an attached debugger and break VS Code's hot code replace.
-#
-# Uses the tomcat skill's script (and .claude/tomcat.env) for build/deploy/start/stop, so all skills
-# target the same Tomcat.
 
 set -euo pipefail
 
 PROJECT_DIR="${CLAUDE_PROJECT_DIR:-$(pwd)}"
 cd "$PROJECT_DIR"
-TD=".claude/skills/tomcat/scripts/tomcat.sh"
 
 if [[ -z "${JAVA_HOME:-}" && -x /usr/libexec/java_home ]]; then
   JAVA_HOME="$(/usr/libexec/java_home -v 25 2>/dev/null || true)"
@@ -130,37 +122,6 @@ cmd_verify() {
   echo "VERIFY_OK ${war:-no-war} ${jars}$(summary)"
 }
 
-cmd_smoke() {
-  local expect=""
-  if [[ "${1:-}" == --expect ]]; then
-    [[ "${2:-}" =~ ^[1-5][0-9][0-9]$ ]] || die "usage: smoke [--expect <http-status>] <path> [curl args]"
-    expect="$2"; shift 2
-  fi
-  [[ $# -ge 1 ]] || die "usage: smoke [--expect <http-status>] <path-after-context> [curl args]"
-  local path="${1#/}"; shift
-  [[ -x "$TD" ]] || die "tomcat skill script not found at $TD (needed for deploy)"
-  "$TD" build >/dev/null
-  trap '"$TD" down >/dev/null 2>&1 || true' EXIT   # always stop Tomcat again
-  local up base
-  up="$("$TD" up 2>&1)" || { echo "$up" | tail -30; die "Tomcat deploy/start failed"; }
-  grep -E 'SEVERE|Exception' <<<"$up" || true          # deployment problems are often the real bug
-  base="$(sed -n 's/^UP_OK http=\([^ ]*\).*/\1/p' <<<"$up")"; base="${base%/}"
-  [[ -n "$base" ]] || die "could not read the base URL from: $up"
-  info "request $base/$path"
-  # Response to a file, then print from it: piping curl into head could SIGPIPE curl (exit 23) under pipefail.
-  local resp code rc=0
-  resp="$(mktemp)"
-  code="$(curl -s -i --max-time 15 -o "$resp" -w '%{http_code}' "$@" "$base/$path")" || rc=$?
-  head -40 "$resp"; echo; rm -f "$resp"
-  [[ $rc -eq 0 ]] || die "curl failed (exit $rc) for $base/$path"
-  if [[ -n "$expect" ]]; then
-    [[ "$code" == "$expect" ]] || die "HTTP $code, expected $expect, for $base/$path"
-  elif [[ ! "$code" =~ ^[23] ]]; then
-    die "HTTP $code for $base/$path (pass --expect $code if that status is the intended behaviour)"
-  fi
-  echo "SMOKE_OK HTTP $code $base/$path"
-}
-
 cmd_guard() {
   local input; input="$(cat || true)"
   # Second stop attempt: never loop, let Claude report the failure.
@@ -181,7 +142,6 @@ case "${1:-}" in
   compile)   cmd_compile ;;
   test)      shift; cmd_test "$@" ;;
   verify)    cmd_verify ;;
-  smoke)     shift; cmd_smoke "$@" ;;
   guard)     cmd_guard ;;
-  *) sed -n '2,18p' "$0"; exit 1 ;;
+  *) sed -n '2,/^$/p' "$0"; exit 1 ;;
 esac
